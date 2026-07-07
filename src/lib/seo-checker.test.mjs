@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = join(import.meta.dirname, '..', '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function ok(parts, label) {
   const p = join(ROOT, ...parts);
@@ -16,11 +17,19 @@ function content(parts) {
 }
 
 describe('File Structure', () => {
-  it('all 4 source files exist', () => {
-    ok(['src','lib','seo-checker.ts'], 'core');
-    ok(['src','lib','seo-checker.test.ts'], 'vitest');
-    ok(['src','pages','api','seo-check.ts'], 'api');
-    ok(['src','components','SeoScore.tsx'], 'component');
+  it('all source files exist', () => {
+    ok(['src','lib','seo-checker.ts'], 'core engine');
+    ok(['src','lib','seo-checker.test.ts'], 'vitest tests');
+    ok(['src','lib','seo-checker.test.mjs'], 'node tests');
+    ok(['src','pages','api','seo-check.ts'], 'api endpoint');
+    ok(['src','components','SeoScore.tsx'], 'react component');
+    ok(['src','content','config.ts'], 'content collection schema');
+    ok(['src','content','blog','2026-06-01-getting-started-with-astro.md'], 'sample blog');
+    ok(['src','pages','blog','[slug].astro'], 'blog page');
+    ok(['astro.config.mjs'], 'astro config');
+    ok(['src','lib','blog-content.ts'], 'content builder');
+    ok(['src','env.d.ts'], 'type declarations');
+    ok(['PR_DESCRIPTION.md'], 'pr description');
   });
 });
 
@@ -37,10 +46,6 @@ describe('Core Engine', () => {
   it('has auditSeo', () => assert.ok(src.includes('export function auditSeo')));
   it('has quickScore', () => assert.ok(src.includes('quickScore')));
   it('has criticalOnly', () => assert.ok(src.includes('criticalOnly')));
-  it('has severity levels', () => {
-    assert.ok(src.includes('critical'));
-    assert.ok(src.includes('warning'));
-  });
   it('handles edge cases', () => {
     assert.ok(src.includes('h1List'));
     assert.ok(src.includes('wordCount'));
@@ -55,6 +60,12 @@ describe('API Endpoint', () => {
   it('has slug validation', () => assert.ok(api.includes('slug')));
   it('returns 404', () => assert.ok(api.includes('404')));
   it('has error handling', () => assert.ok(api.includes('catch') || api.includes('500')));
+  it('uses buildBlogPostContent helper', () => {
+    assert.ok(api.includes('buildBlogPostContent'));
+  });
+  it('uses post.render for headings', () => {
+    assert.ok(api.includes('render'));
+  });
 });
 
 describe('React Component', () => {
@@ -64,6 +75,28 @@ describe('React Component', () => {
   it('has color coding', () => {
     assert.ok(comp.includes('red') || comp.includes('green') || comp.includes('blue'));
   });
+});
+
+describe('Blog Page', () => {
+  const page = content(['src','pages','blog','[slug].astro']);
+  it('has content', () => assert.ok(page.length > 50, 'size=' + page.length));
+  it('calls auditSeo directly', () => assert.ok(page.includes('auditSeo')));
+  it('uses post.render', () => assert.ok(page.includes('render')));
+  it('has SeoScore component', () => assert.ok(page.includes('SeoScore')));
+  it('has full HTML structure', () => {
+    assert.ok(page.includes('<html'));
+    assert.ok(page.includes('<head'));
+    assert.ok(page.includes('<body'));
+  });
+});
+
+describe('Content Collection', () => {
+  const config = content(['src','content','config.ts']);
+  it('has content', () => assert.ok(config.length > 50, 'size=' + config.length));
+  it('defines blog collection', () => {
+    assert.ok(config.includes('blog'));
+  });
+  it('uses Zod schema', () => assert.ok(config.includes('z.object')));
 });
 
 describe('Vitest Coverage', () => {

@@ -1,14 +1,11 @@
 ---
 /**
  * Blog Post Page with SEO Score
- *
- * Renders the blog post content and displays an SEO quality score
- * using the Blog SEO Quality Checker. The score is fetched from the
- * /api/seo-check endpoint and displayed via the SeoScore component.
  */
 import { getCollection } from 'astro:content';
 import SeoScore from '../../components/SeoScore';
-import type { SeoAuditReport } from '../../lib/seo-checker';
+import { buildBlogPostContent } from '../../lib/blog-content';
+import { auditSeo, type SeoAuditReport } from '../../lib/seo-checker';
 
 export async function getStaticPaths() {
   const blogPosts = await getCollection('blog');
@@ -21,84 +18,86 @@ export async function getStaticPaths() {
 }
 
 const { post } = Astro.props;
-const { Content } = await post.render();
+const { Content, headings } = await post.render();
 const { title, description, date, author, tags } = post.data;
 
-// Fetch SEO score from the API endpoint (runs at request time)
-const origin = Astro.url.origin;
-let seoReport: SeoAuditReport | null = null;
-try {
-  const res = await fetch(`${origin}/api/seo-check?slug=${post.slug}`);
-  if (res.ok) {
-    seoReport = await res.json();
-  }
-} catch {
-  // SEO check unavailable — degrade gracefully
-}
+const postContent = buildBlogPostContent({
+  slug: post.slug,
+  origin: Astro.url.origin,
+  title: title || '',
+  description,
+  canonicalUrl: post.data.canonicalUrl,
+  body: post.body ?? '',
+  headings,
+});
+
+const seoReport: SeoAuditReport = auditSeo(postContent);
 ---
 
-<article class="blog-post max-w-3xl mx-auto px-4 py-8">
-  <!-- Header -->
-  <header class="mb-8">
-    <h1 class="text-3xl font-bold text-gray-900">{title}</h1>
-    {description && (
-      <p class="mt-2 text-lg text-gray-600">{description}</p>
-    )}
-    <div class="mt-4 flex items-center gap-4 text-sm text-gray-500">
-      {author && <span>By {author}</span>}
-      {date && (
-        <time datetime={new Date(date).toISOString()}>
-          {new Date(date).toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric',
-          })}
-        </time>
-      )}
-    </div>
-    {tags && tags.length > 0 && (
-      <div class="mt-2 flex gap-2">
-        {tags.map((tag: string) => (
-          <span class="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-            #{tag}
-          </span>
-        ))}
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} — Blog SEO Checker</title>
+    <meta name="description" content={description || title} />
+    <link rel="canonical" href={postContent.canonicalUrl} />
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; color: #111827; }
+      .blog-post { max-width: 48rem; margin: 0 auto; padding: 2rem 1rem; }
+      .prose h2 { margin-top: 2rem; }
+    </style>
+  </head>
+  <body>
+    <article class="blog-post">
+      <header style="margin-bottom: 2rem;">
+        <h1 style="font-size: 1.875rem; font-weight: 700;">{title}</h1>
+        {description && <p style="margin-top: 0.5rem; color: #4b5563;">{description}</p>}
+        <div style="margin-top: 1rem; display: flex; gap: 1rem; font-size: 0.875rem; color: #6b7280;">
+          {author && <span>By {author}</span>}
+          {date && (
+            <time datetime={new Date(date).toISOString()}>
+              {new Date(date).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </time>
+          )}
+        </div>
+        {tags && tags.length > 0 && (
+          <div style="margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            {tags.map((tag: string) => (
+              <span style="font-size: 0.75rem; background: #f3f4f6; color: #4b5563; padding: 0.125rem 0.5rem; border-radius: 0.25rem;">
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+      </header>
+
+      <aside style="margin-bottom: 2rem; padding: 1rem; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 0.5rem;">
+        <h2 style="font-size: 0.875rem; font-weight: 600; color: #374151; margin: 0 0 0.75rem;">SEO Quality Score</h2>
+        <SeoScore report={seoReport} showDetails={true} />
+      </aside>
+
+      <div class="prose">
+        <Content />
       </div>
-    )}
-  </header>
 
-  <!-- SEO Score Widget -->
-  {
-    seoReport ? (
-      <aside class="mb-8 p-4 bg-gray-50 rounded-lg border">
-        <h2 class="text-sm font-semibold text-gray-700 mb-3">SEO Quality Score</h2>
-        <SeoScore report={seoReport} showDetails={true} client:load />
-      </aside>
-    ) : (
-      <aside class="mb-8 p-4 bg-yellow-50 rounded-lg border border-yellow-200 text-sm text-yellow-800">
-        SEO score unavailable. Run the checker after deployment.
-      </aside>
-    )
-  }
-
-  <!-- Post Content -->
-  <div class="prose prose-lg max-w-none">
-    <Content />
-  </div>
-
-  <!-- Footer -->
-  <footer class="mt-12 pt-6 border-t text-sm text-gray-500">
-    <p>
-      Published{' '}
-      {date && (
-        <time datetime={new Date(date).toISOString()}>
-          {new Date(date).toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric',
-          })}
-        </time>
-      )}
-    </p>
-  </footer>
-</article>
+      <footer style="margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid #e5e7eb; font-size: 0.875rem; color: #6b7280;">
+        <p>
+          Published{' '}
+          {date && (
+            <time datetime={new Date(date).toISOString()}>
+              {new Date(date).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </time>
+          )}
+        </p>
+      </footer>
+    </article>
+  </body>
+</html>

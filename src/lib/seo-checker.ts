@@ -133,7 +133,7 @@ const SEO_RULES = {
 // Individual Check Functions
 // ============================================================
 
-export type SeoCheck = (post: BlogPostContent) => SeoFinding | null;
+export type SeoCheck = (post: BlogPostContent) => SeoFinding[];
 
 /**
  * Check title length against SEO best practices.
@@ -141,42 +141,42 @@ export type SeoCheck = (post: BlogPostContent) => SeoFinding | null;
 export const checkTitle: SeoCheck = (post) => {
   const len = post.title.length;
   if (len === 0) {
-    return {
+    return [{
       category: 'title',
       severity: 'critical',
       issue: 'Page title is missing',
       suggestion: 'Add a descriptive <title> between 50-60 characters that includes your primary keyword',
       penalty: 25,
-    };
+    }];
   }
   if (len < SEO_RULES.title.minLength) {
-    return {
+    return [{
       category: 'title',
       severity: 'critical',
       issue: `Title is too short (${len} chars, min ${SEO_RULES.title.minLength})`,
       suggestion: `Add ${SEO_RULES.title.idealMin - len} more characters. Include primary keyword near the beginning.`,
       penalty: len < 10 ? 20 : 10,
-    };
+    }];
   }
   if (len > SEO_RULES.title.maxLength) {
-    return {
+    return [{
       category: 'title',
       severity: 'warning',
       issue: `Title is too long (${len} chars, max ${SEO_RULES.title.maxLength}) — may be truncated in SERPs`,
       suggestion: `Trim to ${SEO_RULES.title.idealMax} chars while preserving the primary keyword.`,
       penalty: 8,
-    };
+    }];
   }
   if (len < SEO_RULES.title.idealMin) {
-    return {
+    return [{
       category: 'title',
       severity: 'info',
       issue: `Title could be longer (${len} chars, ideal ${SEO_RULES.title.idealMin}-${SEO_RULES.title.idealMax})`,
       suggestion: 'Add a compelling secondary phrase or brand name.',
       penalty: 3,
-    };
+    }];
   }
-  return null;
+  return [];
 };
 
 /**
@@ -185,34 +185,34 @@ export const checkTitle: SeoCheck = (post) => {
 export const checkMetaDescription: SeoCheck = (post) => {
   const len = post.metaDescription.length;
   if (len === 0) {
-    return {
+    return [{
       category: 'meta',
       severity: 'critical',
       issue: 'Meta description is missing',
       suggestion:
         'Write a meta description of 120-155 characters summarizing the post and including the primary keyword. Search engines may use this as the SERP snippet.',
       penalty: 20,
-    };
+    }];
   }
   if (len < SEO_RULES.metaDescription.minLength) {
-    return {
+    return [{
       category: 'meta',
       severity: 'warning',
       issue: `Meta description too short (${len} chars, min ${SEO_RULES.metaDescription.minLength})`,
       suggestion: `Expand to ${SEO_RULES.metaDescription.idealMin}-${SEO_RULES.metaDescription.idealMax} chars. Include a call-to-action.`,
       penalty: 12,
-    };
+    }];
   }
   if (len > SEO_RULES.metaDescription.maxLength) {
-    return {
+    return [{
       category: 'meta',
       severity: 'warning',
       issue: `Meta description too long (${len} chars, max ${SEO_RULES.metaDescription.maxLength}) — may be truncated in SERPs`,
       suggestion: 'Trim to fit within recommended length while keeping the core message.',
       penalty: 6,
-    };
+    }];
   }
-  return null;
+  return [];
 };
 
 /**
@@ -220,25 +220,25 @@ export const checkMetaDescription: SeoCheck = (post) => {
  */
 export const checkCanonical: SeoCheck = (post) => {
   if (!post.canonicalUrl) {
-    return {
+    return [{
       category: 'canonical',
       severity: 'critical',
       issue: 'Canonical URL is missing',
       suggestion:
         'Add <link rel="canonical" href="..."> pointing to the preferred URL. This prevents duplicate content penalties.',
       penalty: 15,
-    };
+    }];
   }
   if (post.canonicalUrl !== post.url) {
-    return {
+    return [{
       category: 'canonical',
       severity: 'warning',
       issue: 'Canonical URL differs from page URL',
       suggestion: `Page URL is "${post.url}" but canonical is "${post.canonicalUrl}". Ensure this is intentional (e.g. for syndicated content).`,
       penalty: 5,
-    };
+    }];
   }
-  return null;
+  return [];
 };
 
 /**
@@ -292,7 +292,9 @@ export const checkHeadingStructure: SeoCheck = (post) => {
     });
   }
 
-  return findings.length > 0 ? findings[0] : null;
+  // Sort so most severe (highest penalty) comes first
+  findings.sort((a, b) => b.penalty - a.penalty);
+  return findings;
 };
 
 /**
@@ -300,7 +302,7 @@ export const checkHeadingStructure: SeoCheck = (post) => {
  */
 export const checkImages: SeoCheck = (post) => {
   if (post.images.length === 0) {
-    return null; // Not an issue if there are no images
+    return []; // Not an issue if there are no images
   }
 
   const missingAlt = post.images.filter((img) => !img.alt?.trim());
@@ -308,56 +310,65 @@ export const checkImages: SeoCheck = (post) => {
 
   if (missingAlt.length > 0) {
     const examples = missingAlt.slice(0, 2).map((img) => img.src);
-    return {
+    return [{
       category: 'image',
       severity: 'warning',
       issue: `${missingAlt.length} of ${post.images.length} image(s) missing alt text`,
       suggestion: `Add descriptive alt text to: ${examples.join(', ')}. Alt text should describe the image content and can include keywords naturally.`,
       penalty: missingAlt.length * 3,
-    };
+    }];
   }
 
   if (lengthyAlt.length > 0) {
-    return {
+    return [{
       category: 'image',
       severity: 'info',
       issue: `${lengthyAlt.length} image(s) have overly long alt text (>${SEO_RULES.image.altMaxLength} chars)`,
       suggestion: 'Keep alt text concise. Google recommends 125 characters or fewer.',
       penalty: 2,
-    };
+    }];
   }
 
-  return null;
+  return [];
 };
 
 /**
  * Check internal linking.
+ *
+ * Also warns if the internal-to-external link ratio is unbalanced
+ * (more than 2× external than internal), which can dilute PageRank.
  */
 export const checkLinks: SeoCheck = (post) => {
+  const findings: SeoFinding[] = [];
+
   if (post.internalLinks.length < SEO_RULES.link.minInternalLinks && post.isBlogPost) {
-    return {
+    findings.push({
       category: 'link',
       severity: 'warning',
       issue: `Only ${post.internalLinks.length} internal link(s) found (recommended: ${SEO_RULES.link.minInternalLinks}+)`,
       suggestion:
         'Add links to 2-3 related blog posts or service pages. Internal links distribute PageRank and improve crawl depth.',
       penalty: 8,
-    };
+    });
   }
 
-  // Check internal-to-external ratio
+  // Check internal-to-external ratio (blog posts only)
   const total = post.internalLinks.length + post.externalLinks.length;
-  if (total > 0 && post.externalLinks.length > post.internalLinks.length * 2) {
-    return {
+  if (
+    post.isBlogPost &&
+    total > 0 &&
+    post.externalLinks.length > post.internalLinks.length * 2
+  ) {
+    findings.push({
       category: 'link',
       severity: 'info',
       issue: 'More external links than internal links — link equity may be diluted',
       suggestion: 'Balance external links with internal links to related content.',
       penalty: 3,
-    };
+    });
   }
 
-  return null;
+  return findings;
 };
 
 /**
@@ -365,33 +376,33 @@ export const checkLinks: SeoCheck = (post) => {
  */
 export const checkContent: SeoCheck = (post) => {
   if (post.wordCount === 0) {
-    return {
+    return [{
       category: 'content',
       severity: 'critical',
       issue: 'Post has no readable text content',
       suggestion: 'Write substantive content. Search engines penalize thin content pages.',
       penalty: 30,
-    };
+    }];
   }
   if (post.wordCount < SEO_RULES.content.minWordCount) {
-    return {
+    return [{
       category: 'content',
       severity: 'critical',
       issue: `Content too short (${post.wordCount} words, minimum ${SEO_RULES.content.minWordCount})`,
       suggestion: `Expand to at least ${SEO_RULES.content.idealWordCount} words to meet the threshold for in-depth content.`,
       penalty: 20,
-    };
+    }];
   }
   if (post.wordCount < SEO_RULES.content.idealWordCount) {
-    return {
+    return [{
       category: 'content',
       severity: 'info',
       issue: `Content is short (${post.wordCount} words, ideal ${SEO_RULES.content.idealWordCount}+)`,
       suggestion: `Consider adding ${SEO_RULES.content.idealWordCount - post.wordCount}+ words with examples, data, or case studies for better depth.`,
       penalty: 5,
-    };
+    }];
   }
-  return null;
+  return [];
 };
 
 // ============================================================
@@ -418,8 +429,10 @@ const ALL_CHECKS: SeoCheck[] = [
  * @param post - Parsed blog post content
  * @returns Complete SEO audit report
  *
- * Design: Checks run independently. Each returns a single finding or null.
- * This keeps checks composable and testable in isolation.
+ * Design: Checks run independently. Each returns an array of findings
+ * (zero, one, or multiple). The engine collects and sorts all findings.
+ * This keeps checks composable, testable in isolation, and allows
+ * checkHeadingStructure to report all heading issues in one pass.
  *
  * Scoring: Starts at 100, each finding deducts points. Score floors at 0.
  * Critical issues deduct more. This makes the score intuitive: 100 = perfect.
@@ -428,9 +441,9 @@ export function auditSeo(post: BlogPostContent): SeoAuditReport {
   const findings: SeoFinding[] = [];
 
   for (const check of ALL_CHECKS) {
-    const result = check(post);
-    if (result) {
-      findings.push(result);
+    const results = check(post);
+    if (results.length > 0) {
+      findings.push(...results);
     }
   }
 
@@ -472,7 +485,8 @@ export function quickScore(post: BlogPostContent): number {
 }
 
 /**
- * Get only critical findings. Useful for build-time CI checks.
+ * Get only critical findings. Useful for build-time CI checks
+ * where you want to fail the build on SEO blockers.
  */
 export function criticalOnly(post: BlogPostContent): SeoFinding[] {
   return auditSeo(post).findings.filter((f) => f.severity === 'critical');

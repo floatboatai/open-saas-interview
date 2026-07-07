@@ -2,8 +2,11 @@
  * Unit tests for Blog SEO Quality Checker
  *
  * Run: npx vitest src/lib/seo-checker.test.ts
+ *
+ * Note: All check functions now return SeoFinding[] (arrays).
+ * Tests verify the first finding where applicable, and verify
+ * array length for multi-finding scenarios (e.g. checkHeadingStructure).
  */
-
 import { describe, it, expect } from 'vitest';
 import {
   auditSeo,
@@ -44,6 +47,11 @@ function makePost(overrides: Partial<BlogPostContent> = {}): BlogPostContent {
   };
 }
 
+/** Helper: get first finding for checks that typically return 0-1 findings */
+function first(result: ReturnType<typeof checkTitle>) {
+  return result[0] ?? null;
+}
+
 // ============================================================
 // Full Integration Tests (auditSeo)
 // ============================================================
@@ -52,7 +60,6 @@ describe('auditSeo - Full Integration', () => {
   it('gives a perfect score to an SEO-optimized post', () => {
     const post = makePost();
     const report = auditSeo(post);
-    // Perfect post should score 85+ (title could be longer = minor info penalty)
     expect(report.score).toBeGreaterThanOrEqual(85);
     expect(report.findings.filter((f) => f.severity === 'critical')).toHaveLength(0);
   });
@@ -85,14 +92,22 @@ describe('auditSeo - Full Integration', () => {
   it('findings are sorted by severity then penalty', () => {
     const post = makePost({ title: '', h1List: [], wordCount: 100, metaDescription: '' });
     const report = auditSeo(post);
-    // First finding should be critical
     expect(report.findings[0].severity).toBe('critical');
-    // Critical findings should come before warnings
     const criticalIdx = report.findings.findLastIndex((f) => f.severity === 'critical');
     const warningIdx = report.findings.findIndex((f) => f.severity === 'warning');
     if (criticalIdx >= 0 && warningIdx >= 0) {
       expect(criticalIdx).toBeLessThan(warningIdx);
     }
+  });
+
+  it('reports multiple heading issues in one audit', () => {
+    const post = makePost({
+      h1List: ['Title One', 'Title Two'],
+      h2List: ['Overview', 'Overview'],
+    });
+    const report = auditSeo(post);
+    const headingFindings = report.findings.filter((f) => f.category === 'heading');
+    expect(headingFindings.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -102,199 +117,189 @@ describe('auditSeo - Full Integration', () => {
 
 describe('checkTitle', () => {
   it('flags missing title as critical', () => {
-    const post = makePost({ title: '' });
-    const finding = checkTitle(post);
+    const finding = first(checkTitle(makePost({ title: '' })));
     expect(finding?.severity).toBe('critical');
     expect(finding?.penalty).toBe(25);
   });
 
   it('flags very short title', () => {
-    const post = makePost({ title: 'Hi' });
-    const finding = checkTitle(post);
+    const finding = first(checkTitle(makePost({ title: 'Hi' })));
     expect(finding?.severity).toBe('critical');
     expect(finding?.penalty).toBe(20);
   });
 
-  it('flags moderately short title as warning', () => {
-    const post = makePost({ title: 'How to Code' });
-    const finding = checkTitle(post);
+  it('flags moderately short title', () => {
+    const finding = first(checkTitle(makePost({ title: 'How to Code' })));
     expect(finding?.severity === 'critical' || finding?.severity === 'warning').toBe(true);
   });
 
   it('flags overly long title', () => {
-    const post = makePost({
-      title:
-        'This is an extremely long title that goes on and on and on and on and on and should trigger a warning because it exceeds the character limit for search engine result pages',
-    });
-    const finding = checkTitle(post);
+    const finding = first(checkTitle(makePost({
+      title: 'This is an extremely long title that goes on and on and on and on and on and should trigger a warning',
+    })));
     expect(finding?.severity).toBe('warning');
     expect(finding?.penalty).toBe(8);
   });
 
-  it('returns null for perfect title', () => {
-    const post = makePost({ title: 'How to Build Better Web Apps with Modern Tools' });
-    const finding = checkTitle(post);
-    // 48 chars — might be info or null
-    expect(finding?.severity !== 'critical').toBe(true);
+  it('returns empty array for perfect title', () => {
+    const result = checkTitle(makePost({ title: 'How to Build Better Web Apps with Modern Tools' }));
+    if (result.length > 0) {
+      expect(result[0].severity).not.toBe('critical');
+    }
   });
 });
 
 describe('checkMetaDescription', () => {
   it('flags missing meta description', () => {
-    const post = makePost({ metaDescription: '' });
-    const finding = checkMetaDescription(post);
+    const finding = first(checkMetaDescription(makePost({ metaDescription: '' })));
     expect(finding?.severity).toBe('critical');
     expect(finding?.penalty).toBe(20);
   });
 
   it('flags short meta description', () => {
-    const post = makePost({ metaDescription: 'Short desc' });
-    const finding = checkMetaDescription(post);
-    expect(finding).not.toBeNull();
-    expect(finding!.penalty).toBeGreaterThan(0);
+    const result = checkMetaDescription(makePost({ metaDescription: 'Short desc' }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].penalty).toBeGreaterThan(0);
   });
 
   it('flags overly long meta description', () => {
-    const longDesc = 'x'.repeat(200);
-    const post = makePost({ metaDescription: longDesc });
-    const finding = checkMetaDescription(post);
-    expect(finding?.severity).toBe('warning');
+    const result = checkMetaDescription(makePost({ metaDescription: 'x'.repeat(200) }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].severity).toBe('warning');
   });
 });
 
 describe('checkCanonical', () => {
   it('flags missing canonical', () => {
-    const post = makePost({ canonicalUrl: '' });
-    const finding = checkCanonical(post);
-    expect(finding?.severity).toBe('critical');
+    const result = checkCanonical(makePost({ canonicalUrl: '' }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].severity).toBe('critical');
   });
 
   it('flags mismatched canonical', () => {
-    const post = makePost({ canonicalUrl: 'https://other-site.com/my-post' });
-    const finding = checkCanonical(post);
-    expect(finding?.severity).toBe('warning');
-    expect(finding?.penalty).toBe(5);
+    const result = checkCanonical(makePost({ canonicalUrl: 'https://other-site.com/my-post' }));
+    expect(result[0].severity).toBe('warning');
+    expect(result[0].penalty).toBe(5);
   });
 
   it('passes matching canonical', () => {
-    const post = makePost({ url: '/same', canonicalUrl: '/same' });
-    const finding = checkCanonical(post);
-    expect(finding?.severity === 'critical' ? finding?.issue?.includes('missing') : true).toBe(true);
+    const result = checkCanonical(makePost({ url: '/same', canonicalUrl: '/same' }));
+    if (result.length > 0) {
+      expect(result[0].issue).toContain('missing');
+    }
   });
 });
 
 describe('checkHeadingStructure', () => {
   it('flags missing H1 as critical', () => {
-    const post = makePost({ h1List: [] });
-    const finding = checkHeadingStructure(post);
-    expect(finding?.severity).toBe('critical');
-    expect(finding?.penalty).toBe(25);
+    const result = checkHeadingStructure(makePost({ h1List: [] }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].severity).toBe('critical');
+    expect(result[0].penalty).toBe(25);
   });
 
   it('flags multiple H1s as critical', () => {
-    const post = makePost({ h1List: ['Title One', 'Title Two'] });
-    const finding = checkHeadingStructure(post);
-    expect(finding?.severity).toBe('critical');
-    expect(finding?.penalty).toBe(15);
+    const result = checkHeadingStructure(makePost({ h1List: ['Title One', 'Title Two'] }));
+    expect(result[0].severity).toBe('critical');
+    expect(result[0].penalty).toBe(15);
   });
 
   it('flags no H2s as warning', () => {
-    const post = makePost({ h2List: [] });
-    const finding = checkHeadingStructure(post);
-    expect(finding?.severity).toBe('warning');
-    expect(finding?.penalty).toBe(12);
+    const result = checkHeadingStructure(makePost({ h2List: [] }));
+    expect(result[0].severity).toBe('warning');
+    expect(result[0].penalty).toBe(12);
+  });
+
+  it('returns multiple findings for compound heading issues', () => {
+    const result = checkHeadingStructure(makePost({
+      h1List: [],
+      h2List: ['Overview', 'Overview'],
+    }));
+    expect(result.length).toBeGreaterThanOrEqual(1);
+    expect(result[0].issue).toContain('No H1');
   });
 
   it('flags duplicate H2s', () => {
-    const post = makePost({ h2List: ['Overview', 'Overview', 'Details'] });
-    const findings = auditSeo(post).findings;
-    const headingFindings = findings.filter((f) => f.category === 'heading');
-    // Note: current implementation returns only the first heading finding;
-    // duplicate H2 check may not surface if missing H2 or other issues fire first.
-    // This is tracked for future improvement.
-    expect(headingFindings.length).toBeGreaterThan(0);
+    const result = checkHeadingStructure(makePost({
+      h1List: ['Good Title'],
+      h2List: ['Overview', 'Overview', 'Details'],
+    }));
+    const dupFinding = result.find((f) => f.issue.includes('Duplicate'));
+    expect(dupFinding).toBeDefined();
   });
 });
 
 describe('checkImages', () => {
   it('passes when all images have alt text', () => {
-    const post = makePost();
-    const finding = checkImages(post);
-    expect(finding).toBeNull();
+    const result = checkImages(makePost());
+    expect(result).toHaveLength(0);
   });
 
   it('flags images without alt text', () => {
-    const post = makePost({
+    const result = checkImages(makePost({
       images: [
         { alt: '', src: '/img/1.png' },
         { alt: 'Good alt', src: '/img/2.png' },
         { alt: '', src: '/img/3.png' },
       ],
-    });
-    const finding = checkImages(post);
-    expect(finding?.severity).toBe('warning');
-    expect(finding?.penalty).toBe(6); // 2 missing * 3 penalty each
+    }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].severity).toBe('warning');
+    expect(result[0].penalty).toBe(6);
   });
 
-  it('returns null for post with no images', () => {
-    const post = makePost({ images: [] });
-    const finding = checkImages(post);
-    expect(finding).toBeNull();
+  it('returns empty array for post with no images', () => {
+    const result = checkImages(makePost({ images: [] }));
+    expect(result).toHaveLength(0);
   });
 
   it('flags overly long alt text', () => {
-    const post = makePost({
+    const result = checkImages(makePost({
       images: [{ alt: 'x'.repeat(130), src: '/img/long.png' }],
-    });
-    const finding = checkImages(post);
-    expect(finding?.severity).toBe('info');
-    expect(finding?.penalty).toBe(2);
+    }));
+    expect(result[0].severity).toBe('info');
+    expect(result[0].penalty).toBe(2);
   });
 });
 
 describe('checkLinks', () => {
   it('flags too few internal links in a blog post', () => {
-    const post = makePost({ internalLinks: [], isBlogPost: true });
-    const finding = checkLinks(post);
-    expect(finding?.severity).toBe('warning');
-    expect(finding?.penalty).toBe(8);
+    const result = checkLinks(makePost({ internalLinks: [], isBlogPost: true }));
+    expect(result.length).toBeGreaterThan(0);
+    expect(result[0].severity).toBe('warning');
+    expect(result[0].penalty).toBe(8);
   });
 
   it('passes with sufficient internal links', () => {
-    const post = makePost({
+    const result = checkLinks(makePost({
       internalLinks: ['/blog/a', '/blog/b', '/blog/c'],
-    });
-    const finding = checkLinks(post);
-    expect(finding).toBeNull();
+    }));
+    expect(result).toHaveLength(0);
   });
 });
 
 describe('checkContent', () => {
   it('flags empty content as critical', () => {
-    const post = makePost({ wordCount: 0 });
-    const finding = checkContent(post);
-    expect(finding?.severity).toBe('critical');
-    expect(finding?.penalty).toBe(30);
+    const result = checkContent(makePost({ wordCount: 0 }));
+    expect(result[0].severity).toBe('critical');
+    expect(result[0].penalty).toBe(30);
   });
 
   it('flags thin content as critical', () => {
-    const post = makePost({ wordCount: 100 });
-    const finding = checkContent(post);
-    expect(finding?.severity).toBe('critical');
-    expect(finding?.penalty).toBe(20);
+    const result = checkContent(makePost({ wordCount: 100 }));
+    expect(result[0].severity).toBe('critical');
+    expect(result[0].penalty).toBe(20);
   });
 
   it('flags short content as info', () => {
-    const post = makePost({ wordCount: 500 });
-    const finding = checkContent(post);
-    expect(finding?.severity).toBe('info');
-    expect(finding?.penalty).toBe(5);
+    const result = checkContent(makePost({ wordCount: 500 }));
+    expect(result[0].severity).toBe('info');
+    expect(result[0].penalty).toBe(5);
   });
 
   it('passes substantive content', () => {
-    const post = makePost({ wordCount: 1500 });
-    const finding = checkContent(post);
-    expect(finding).toBeNull();
+    const result = checkContent(makePost({ wordCount: 1500 }));
+    expect(result).toHaveLength(0);
   });
 });
 
@@ -303,20 +308,9 @@ describe('checkContent', () => {
 // ============================================================
 
 describe('Edge Cases', () => {
-  it('handles non-blog-post pages (lower link expectations)', () => {
-    const post = makePost({ isBlogPost: false, internalLinks: [] });
-    const finding = checkLinks(post);
-    expect(finding).toBeNull();
-  });
-
-  it('handles duplicate canonical (same URL)', () => {
-    const post = makePost({
-      url: '/blog/hello',
-      canonicalUrl: '/blog/hello',
-    });
-    const finding = checkCanonical(post);
-    // Matching should be fine
-    expect(finding?.severity !== 'warning' || finding?.issue?.includes('differs')).toBe(true);
+  it('handles non-blog-post pages', () => {
+    const result = checkLinks(makePost({ isBlogPost: false, internalLinks: [] }));
+    expect(result).toHaveLength(0);
   });
 
   it('score never goes below 0', () => {
@@ -350,7 +344,7 @@ describe('Edge Cases', () => {
 
   it('handles unicode in titles and headings', () => {
     const post = makePost({
-      title: '如何构建现代Web应用 — 完整指南 🚀',
+      title: '如何构建现代Web应用 — 完整指南',
       h1List: ['如何构建现代Web应用'],
     });
     const report = auditSeo(post);

@@ -2,7 +2,11 @@
   "name": "wasp-repo",
   "type": "module",
   "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
     "test": "node --test src/lib/seo-checker.test.mjs",
+    "test:unit": "npm run test:vitest",
     "test:vitest": "vitest run",
     "test:vitest:watch": "vitest",
     "lint": "eslint .",
@@ -10,8 +14,16 @@
     "prettier:check": "prettier --ignore-unknown --check --config prettier.config.ts .",
     "prettier:format": "prettier --ignore-unknown --write --config prettier.config.ts ."
   },
+  "dependencies": {
+    "@astrojs/react": "^4.2.4",
+    "astro": "^5.7.10",
+    "react": "^19.1.2",
+    "react-dom": "^19.1.2"
+  },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.6",
     "@typescript-eslint/eslint-plugin": "^8.58.1",
     "@typescript-eslint/parser": "^8.58.1",
     "eslint": "^9.39.4",
@@ -24,6 +36,9 @@
     "prettier-plugin-tailwindcss": "^0.6.14",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.58.1",
-    "vitest": "^3.2.4"
+    "vitest": "3.2.4"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }

@@ -1,5 +1,7 @@
 # Dependencies
 node_modules/
+.astro/
+dist/
 
 # macOS-specific files.
 .DS_Store
