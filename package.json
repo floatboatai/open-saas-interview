@@ -2,6 +2,7 @@
   "name": "wasp-repo",
   "type": "module",
   "scripts": {
+    "test": "node --test src/lib/seo-checker.test.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "prettier:check": "prettier --ignore-unknown --check --config prettier.config.ts .",
