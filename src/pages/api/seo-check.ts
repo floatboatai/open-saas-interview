@@ -32,7 +32,7 @@ function extractPlainText(html: string): string {
     .replace(/<[^>]*>/g, ' ')         // Strip HTML tags
     .replace(/```[\s\S]*?```/g, ' ')  // Strip code blocks
     .replace(/`[^`]*`/g, ' ')         // Strip inline code
-    .replace(/[#*_~>\[\]()|]/g, ' ')  // Strip Markdown syntax
+    .replace(/[#*_~>[\]()|]/g, ' ')  // Strip Markdown syntax
     .replace(/\s+/g, ' ')             // Collapse whitespace
     .trim();
 }
@@ -108,7 +108,7 @@ function extractHeadings(html: string): { h1: string[]; h2: string[] } {
   return { h1, h2 };
 }
 
-export const GET: APIRoute = async ({ request, url: requestUrl }) => {
+export const GET: APIRoute = async ({ url: requestUrl }) => {
   const slug = requestUrl.searchParams.get('slug');
 
   // Edge case: missing slug
@@ -138,9 +138,7 @@ export const GET: APIRoute = async ({ request, url: requestUrl }) => {
       );
     }
 
-    // Render the post body to HTML (needed for heading/link/image extraction)
-    const { Content } = await post.render();
-    // Astro components can't be serialized; we extract from the raw body
+    // Extract from the raw body (Astro components can't be serialized)
     const rawBody = post.body || '';
 
     // Build the structured content for the SEO checker

@@ -209,9 +209,9 @@ describe('checkHeadingStructure', () => {
     const post = makePost({ h2List: ['Overview', 'Overview', 'Details'] });
     const findings = auditSeo(post).findings;
     const headingFindings = findings.filter((f) => f.category === 'heading');
-    const dupCheck = headingFindings.find((f) => f.issue?.includes('Duplicate'));
-    // Might not find duplicate check if it's not the "first" finding (current implementation)
-    // This is a known limitation — we check for it in integration
+    // Note: current implementation returns only the first heading finding;
+    // duplicate H2 check may not surface if missing H2 or other issues fire first.
+    // This is tracked for future improvement.
     expect(headingFindings.length).toBeGreaterThan(0);
   });
 });
