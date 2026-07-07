@@ -23,6 +23,10 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  aiUsageLogs               AiUsageLog[]
+  promptOptimizations       PromptOptimization[]
+  htmlAnimations            HtmlAnimation[]
+  animationRenderJobs       AnimationRenderJob[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
@@ -37,6 +41,35 @@ model GptResponse {
   userId                    String
 
   content                   String
+  aiUsageLogs               AiUsageLog[]
+}
+
+model AiUsageLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  gptResponse               GptResponse?    @relation(fields: [gptResponseId], references: [id])
+  gptResponseId             String?
+
+  operation                 String
+  status                    String
+  idempotencyKey            String
+  requestHash               String
+  model                     String?
+  promptTokens              Int?
+  completionTokens          Int?
+  totalTokens               Int?
+  estimatedCostCents        Float?
+  errorMessage              String?
+  resultPayload             String?
+
+  @@unique([userId, operation, idempotencyKey])
+  @@index([userId, operation, createdAt])
+  @@index([status, createdAt])
 }
 
 model Task {
@@ -49,6 +82,59 @@ model Task {
   description               String
   time                      String          @default("1")
   isDone                    Boolean         @default(false)
+}
+
+model PromptOptimization {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  originalPrompt            String
+  optimizedPrompt           String
+  clarityScore              Int
+  specificityScore          Int
+  safetyScore               Int
+  suggestions               String?
+}
+
+model HtmlAnimation {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  prompt                    String
+  htmlContent               String
+  status                    String
+  errorMessage              String?
+
+  renderJobs                AnimationRenderJob[]
+}
+
+model AnimationRenderJob {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  htmlAnimation             HtmlAnimation   @relation(fields: [htmlAnimationId], references: [id])
+  htmlAnimationId           String
+
+  status                    String
+  format                    String          @default("webm")
+  outputPath                String?
+  errorMessage              String?
+  retryCount                Int             @default(0)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }
 
 model File {

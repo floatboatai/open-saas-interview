@@ -149,6 +149,7 @@ function NewTaskForm({
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey: crypto.randomUUID(),
       });
       if (response) {
         setResponse(response);
@@ -174,6 +175,18 @@ function NewTaskForm({
               </Link>
             </ToastAction>
           ),
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Too many AI requests",
+          description: "Please wait a moment before generating again.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "Generation already in progress",
+          description: "Please wait for the current AI request to finish.",
+          variant: "destructive",
         });
       } else {
         toast({

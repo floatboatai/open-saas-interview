@@ -1,7 +1,7 @@
-import type { PrismaPromise } from "@prisma/client";
-import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError, prisma } from "wasp/server";
+import { getOpenAiClient } from "../ai/openaiClient";
+import { isUserSubscribed } from "../ai/subscription";
+import type { GptResponse, Task } from "wasp/entities";
+import { HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
@@ -11,15 +11,21 @@ import type {
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
-import { SubscriptionStatus } from "../payment/plans";
+import { AI_GENERATE_SCHEDULE_MODEL, type AiTokenUsage } from "../ai/cost";
+import {
+  AI_OPERATION_GENERATE_SCHEDULE,
+  beginAiUsage,
+  buildAiUsageSuccessData,
+  createAiRequestHash,
+  failAiUsage,
+} from "../ai/usageControl";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
-import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
-
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+import { type GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
-  hours: z.number(),
+  hours: z.number().min(1).max(24),
+  idempotencyKey: z.string().uuid(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -35,75 +41,105 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
+  const userId = context.user.id;
+  const { hours, idempotencyKey } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
   const tasks = await context.entities.Task.findMany({
     where: {
       user: {
-        id: context.user.id,
+        id: userId,
       },
+    },
+    orderBy: {
+      createdAt: "desc",
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
+  const requestHash = createAiRequestHash({
+    hours,
+    tasks: tasks.map(({ id, description, time }) => ({
+      id,
+      description,
+      time,
+    })),
+  });
+
+  const usageAttempt = await beginAiUsage({
+    user: context.user,
+    operation: AI_OPERATION_GENERATE_SCHEDULE,
+    idempotencyKey,
+    requestHash,
+    isUserSubscribed: isUserSubscribed(context.user),
+  });
+
+  if (usageAttempt.kind === "alreadySucceeded") {
+    if (!usageAttempt.responseContent) {
+      throw new HttpError(500, "Cached schedule is missing.");
+    }
+
+    return generatedScheduleSchema.parse(
+      JSON.parse(usageAttempt.responseContent),
+    );
+  }
+
+  try {
+    console.log("Calling open AI api");
+    const generation = await generateScheduleWithGpt(tasks, hours);
+    if (generation === null) {
+      throw new Error("OpenAI did not return a valid schedule.");
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const gptResponse = await tx.gptResponse.create({
+        data: {
+          user: { connect: { id: userId } },
+          content: JSON.stringify(generation.schedule),
+        },
+      });
+
+      await tx.aiUsageLog.update({
+        where: {
+          id: usageAttempt.logId,
+        },
+        data: buildAiUsageSuccessData({
+          model: AI_GENERATE_SCHEDULE_MODEL,
+          tokenUsage: generation.tokenUsage,
+          gptResponseId: gptResponse.id,
+        }),
+      });
+    });
+
+    return generation.schedule;
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown AI generation error";
+
+    try {
+      await failAiUsage({
+        logId: usageAttempt.logId,
+        userId,
+        shouldRefundCredit: usageAttempt.shouldRefundCredit,
+        errorMessage,
+      });
+    } catch (loggingError) {
+      console.error("Failed to update AI usage log after generation error", {
+        originalError: error,
+        loggingError,
+      });
+    }
+
+    if (error instanceof HttpError) {
+      throw error;
+    }
+
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
     );
   }
-
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
-
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
-  return generatedSchedule;
 };
-
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),
@@ -240,17 +276,23 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 };
 //#endregion
 
+type GenerateScheduleWithGptResult = {
+  schedule: GeneratedSchedule;
+  tokenUsage: AiTokenUsage;
+};
+
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<GenerateScheduleWithGptResult | null> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
   }));
+  const openAi = getOpenAiClient();
 
   const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: AI_GENERATE_SCHEDULE_MODEL,
     messages: [
       {
         role: "system",
@@ -287,7 +329,16 @@ async function generateScheduleWithGpt(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  if (gptResponse === undefined) {
+    return null;
+  }
+
+  return {
+    schedule: generatedScheduleSchema.parse(JSON.parse(gptResponse)),
+    tokenUsage: {
+      promptTokens: completion.usage?.prompt_tokens,
+      completionTokens: completion.usage?.completion_tokens,
+      totalTokens: completion.usage?.total_tokens,
+    },
+  };
 }

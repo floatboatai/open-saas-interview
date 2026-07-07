@@ -6,13 +6,16 @@ import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
+import { aiSpec } from "./src/ai/ai.wasp";
 import { adminSpec } from "./src/admin/admin.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
 import { head } from "./src/client/head.wasp";
 import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
 import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
+import { htmlAnimationSpec } from "./src/html-animation/html-animation.wasp";
 import { paymentSpec } from "./src/payment/payment.wasp";
+import { promptOptimizerSpec } from "./src/prompt-optimizer/prompt-optimizer.wasp";
 import { emailSender } from "./src/server/emailSender.wasp";
 import { userSpec } from "./src/user/user.wasp";
 
@@ -44,9 +47,12 @@ export default app({
     authSpec,
     userSpec,
     demoAiAppSpec,
+    promptOptimizerSpec,
+    htmlAnimationSpec,
     paymentSpec,
     fileUploadSpec,
     analyticsSpec,
+    aiSpec,
     adminSpec,
   ],
 });

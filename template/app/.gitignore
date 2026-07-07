@@ -1,2 +1,4 @@
 node_modules/
 .wasp/
+.env.client
+.env.server
