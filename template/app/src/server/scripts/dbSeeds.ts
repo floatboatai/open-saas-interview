@@ -55,5 +55,10 @@ function generateMockUserData(): MockUserData {
     subscriptionPlan: subscriptionStatus
       ? faker.helpers.arrayElement(getSubscriptionPaymentPlanIds())
       : null,
+    aiDailyCallCount: 0,
+    aiDailyCallDate: "",
+    aiMonthlyCallCount: 0,
+    aiMonthlyCallMonth: "",
+    creditsVersion: 0,
   };
 }

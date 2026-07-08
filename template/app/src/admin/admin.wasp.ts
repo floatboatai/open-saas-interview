@@ -1,6 +1,7 @@
 import { page, route, type Spec } from "@wasp.sh/spec";
 
 import { AnalyticsDashboardPage } from "./dashboards/analytics/AnalyticsDashboardPage" with { type: "ref" };
+import { AiGuardianDashboardPage } from "./dashboards/ai-guardian/AiGuardianDashboardPage" with { type: "ref" };
 import { MessagesPage } from "./dashboards/messages/MessagesPage" with { type: "ref" };
 import { UsersDashboardPage } from "./dashboards/users/UsersDashboardPage" with { type: "ref" };
 import { CalendarPage } from "./elements/calendar/CalendarPage" with { type: "ref" };
@@ -37,5 +38,10 @@ export const adminSpec: Spec = [
     "AdminMessagesRoute",
     "/admin/messages",
     page(MessagesPage, { authRequired: true }),
+  ),
+  route(
+    "AdminAiGuardianRoute",
+    "/admin/ai-guardian",
+    page(AiGuardianDashboardPage, { authRequired: true }),
   ),
 ];
