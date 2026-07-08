@@ -26,6 +26,14 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+
+  // === AI Guardian 扩展字段 ===
+  aiDailyCallCount          Int             @default(0)
+  aiDailyCallDate           String          @default("")
+  aiMonthlyCallCount        Int             @default(0)
+  aiMonthlyCallMonth        String          @default("")
+  creditsVersion            Int             @default(0)
+  aiAuditLogs               AiAuditLog[]
 }
 
 model GptResponse {
@@ -108,4 +116,34 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AiAuditLog {
+  id                String   @id @default(uuid())
+  createdAt         DateTime @default(now())
+
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+
+  traceId           String   @unique
+  requestId         String   @unique
+
+  action            String
+  status            String
+
+  promptTokens      Int      @default(0)
+  completionTokens  Int      @default(0)
+  totalTokens       Int      @default(0)
+  model             String   @default("")
+  estimatedCostUsd  Float    @default(0.0)
+
+  durationMs        Int      @default(0)
+
+  errorMessage      String?
+
+  metadata          Json?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  // traceId 已通过 @unique 隐含 B-tree 索引，不再需要额外 @@index
 }

@@ -129,6 +129,10 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [lastMeta, setLastMeta] = useState<{
+    traceId: string;
+    quota: { creditsRemaining: number; dailyCallsRemaining: number; monthlyCallsRemaining: number };
+  } | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -147,11 +151,20 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
+      // 每次点击生成新的幂等键，防止重复提交触发服务端幂等拦截
+      const requestId = crypto.randomUUID();
       const response = await generateGptResponse({
         hours: todaysHours,
+        requestId,
       });
       if (response) {
         setResponse(response);
+        if (response._meta) {
+          setLastMeta({
+            traceId: response._meta.traceId,
+            quota: response._meta.quota,
+          });
+        }
       }
     } catch (err) {
       const statusCode =
@@ -174,6 +187,25 @@ function NewTaskForm({
               </Link>
             </ToastAction>
           ),
+        });
+      } else if (statusCode === 429) {
+        // Warning #8 修复：限流/并发锁冲突时显示友好提示
+        const retryAfter =
+          err && typeof err === "object" && "data" in err && (err.data as Record<string, unknown>)?.retryAfterSeconds;
+        toast({
+          title: "⏳ Please slow down",
+          description:
+            typeof retryAfter === "number"
+              ? `Too many requests. Please wait ${retryAfter} seconds and try again.`
+              : err instanceof Error
+                ? err.message
+                : "Too many requests. Please wait a moment and try again.",
+        });
+      } else if (statusCode === 409) {
+        // Warning #8 修复：重复请求时显示明确提示
+        toast({
+          title: "⚠️ Duplicate request",
+          description: "Your previous request is still being processed. Please wait.",
         });
       } else {
         toast({
@@ -278,6 +310,15 @@ function NewTaskForm({
           "Generate Schedule"
         )}
       </Button>
+
+      {lastMeta && (
+        <p className="text-muted-foreground text-center text-xs">
+          Trace: {lastMeta.traceId.slice(0, 20)}… · Credits left:{" "}
+          {lastMeta.quota.creditsRemaining} · Daily:{" "}
+          {lastMeta.quota.dailyCallsRemaining} · Monthly:{" "}
+          {lastMeta.quota.monthlyCallsRemaining}
+        </p>
+      )}
 
       {!!response && (
         <div className="flex flex-col">
