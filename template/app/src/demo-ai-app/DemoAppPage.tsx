@@ -175,6 +175,20 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 409) {
+        toast({
+          title: "A request is already running",
+          description:
+            "Please wait for the current AI schedule request to finish.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Rate limit reached",
+          description:
+            "You've hit the AI usage limit for now. Please try again later.",
+          variant: "destructive",
+        });
       } else {
         toast({
           title: "Error",

@@ -22,6 +22,8 @@ model User {
   datePaid                  DateTime?
   credits                   Int             @default(3)
 
+  aiCallLogs                AiCallLog[]
+  aiOperationLocks          AiOperationLock[]
   gptResponses              GptResponse[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
@@ -37,6 +39,46 @@ model GptResponse {
   userId                    String
 
   content                   String
+}
+
+model AiCallLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  operation                 String
+  requestHash               String
+  status                    String
+  model                     String?
+  creditsCharged            Int             @default(0)
+  promptTokens              Int?
+  completionTokens          Int?
+  totalTokens               Int?
+  estimatedCostUsd          Float?
+  errorCode                 String?
+  errorMessage              String?
+  responsePayload           String?
+  startedAt                 DateTime?
+  completedAt               DateTime?
+  durationMs                Int?
+
+  @@index([userId, operation, createdAt])
+  @@index([userId, operation, requestHash, createdAt])
+}
+
+model AiOperationLock {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  operation                 String
+  requestHash               String
+
+  @@unique([userId, operation])
 }
 
 model Task {
