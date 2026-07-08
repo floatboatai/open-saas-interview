@@ -2,10 +2,13 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  FileText,
   LayoutDashboard,
   LayoutTemplate,
   Settings,
   Sheet,
+  Tag,
+  Users,
   X,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
@@ -144,6 +147,97 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
                 </NavLink>
               </li>
               {/* <!-- Menu Item Users --> */}
+
+              {/* <!-- Menu Item Blog CMS --> */}
+              <SidebarLinkGroup
+                activeCondition={
+                  pathname.includes("cms")
+                }
+              >
+                {(handleClick, open) => {
+                  return (
+                    <React.Fragment>
+                      <NavLink
+                        to="#"
+                        className={cn(
+                          "text-muted-foreground hover:bg-accent hover:text-accent-foreground group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium duration-300 ease-in-out",
+                          {
+                            "bg-accent text-accent-foreground":
+                              pathname.includes("cms"),
+                          },
+                        )}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (sidebarExpanded) {
+                            handleClick();
+                          } else {
+                            setSidebarExpanded(true);
+                          }
+                        }}
+                      >
+                        <FileText />
+                        博客 CMS
+                        {open ? <ChevronUp /> : <ChevronDown />}
+                      </NavLink>
+                      {/* <!-- Dropdown Menu Start --> */}
+                      <div
+                        className={cn("translate transform overflow-hidden", {
+                          hidden: !open,
+                        })}
+                      >
+                        <ul className="mb-5.5 mt-4 flex flex-col gap-2.5 pl-6">
+                          <li>
+                            <NavLink
+                              to={routes.AdminPostsRoute.to}
+                              end
+                              className={({ isActive }) =>
+                                cn(
+                                  "text-muted-foreground hover:text-accent group relative flex items-center gap-2.5 rounded-md px-4 font-medium duration-300 ease-in-out",
+                                  { "text-accent!": isActive },
+                                )
+                              }
+                            >
+                              文章管理
+                            </NavLink>
+                          </li>
+                          <li>
+                            <NavLink
+                              to={routes.AdminAuthorsRoute.to}
+                              end
+                              className={({ isActive }) =>
+                                cn(
+                                  "text-muted-foreground hover:text-accent group relative flex items-center gap-2.5 rounded-md px-4 font-medium duration-300 ease-in-out",
+                                  { "text-accent!": isActive },
+                                )
+                              }
+                            >
+                              <Users className="h-4 w-4" />
+                              作者管理
+                            </NavLink>
+                          </li>
+                          <li>
+                            <NavLink
+                              to={routes.AdminTagsRoute.to}
+                              end
+                              className={({ isActive }) =>
+                                cn(
+                                  "text-muted-foreground hover:text-accent group relative flex items-center gap-2.5 rounded-md px-4 font-medium duration-300 ease-in-out",
+                                  { "text-accent!": isActive },
+                                )
+                              }
+                            >
+                              <Tag className="h-4 w-4" />
+                              标签管理
+                            </NavLink>
+                          </li>
+                        </ul>
+                      </div>
+                      {/* <!-- Dropdown Menu End --> */}
+                    </React.Fragment>
+                  );
+                }}
+              </SidebarLinkGroup>
+              {/* <!-- Menu Item Blog CMS --> */}
 
               {/* <!-- Menu Item Settings --> */}
               <li>
