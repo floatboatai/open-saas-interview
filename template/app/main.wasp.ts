@@ -7,6 +7,7 @@ import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" 
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
+import { aiUsageSpec } from "./src/ai-usage/ai-usage.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
 import { head } from "./src/client/head.wasp";
@@ -42,6 +43,7 @@ export default app({
     route("LandingPageRoute", "/", page(LandingPage), { prerender: true }),
     route("NotFoundRoute", "*", page(NotFoundPage)),
     authSpec,
+    aiUsageSpec,
     userSpec,
     demoAiAppSpec,
     paymentSpec,

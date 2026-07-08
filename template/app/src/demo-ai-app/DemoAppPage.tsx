@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -129,6 +129,7 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const generationRequestIdRef = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -147,8 +148,13 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
+      const requestId = generationRequestIdRef.current ?? crypto.randomUUID();
+      generationRequestIdRef.current = requestId;
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey: requestId,
+      } as Parameters<typeof generateGptResponse>[0] & {
+        idempotencyKey: string;
       });
       if (response) {
         setResponse(response);
@@ -175,6 +181,18 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 409 || statusCode === 429) {
+        toast({
+          title:
+            statusCode === 429
+              ? "Too many AI requests"
+              : "Request already running",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Please wait a moment and try again.",
+          variant: "destructive",
+        });
       } else {
         toast({
           title: "Error",
@@ -184,6 +202,7 @@ function NewTaskForm({
         });
       }
     } finally {
+      generationRequestIdRef.current = null;
       setIsPlanGenerating(false);
     }
   };
