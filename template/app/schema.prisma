@@ -1,6 +1,6 @@
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider = "sqlite"
+  url      = "file:./dev.db"
 }
 
 generator client {
@@ -108,4 +108,60 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+// ─── Blog CMS Models ──────────────────────────────────────────────
+
+model Author {
+  id        String       @id @default(uuid())
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  name      String
+  title     String?
+  url       String?
+  avatarUrl String?
+  posts     PostAuthor[]
+}
+
+model Tag {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  name      String   @unique
+  slug      String   @unique
+  posts     PostTag[]
+}
+
+model Post {
+  id              String       @id @default(uuid())
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  title           String
+  slug            String       @unique
+  subtitle        String?
+  content         String
+  status          String       @default("draft") // "draft" | "submitted" | "rejected" | "published"
+  publishedAt     DateTime?
+  hideBannerImage Boolean      @default(false)
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId          String
+  authors         PostAuthor[]
+  tags            PostTag[]
+}
+
+model PostAuthor {
+  postId   String
+  authorId String
+  post     Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author   Author @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@id([postId, authorId])
+}
+
+model PostTag {
+  postId String
+  tagId  String
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
 }
