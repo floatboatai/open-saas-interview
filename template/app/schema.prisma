@@ -23,6 +23,7 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  aiCallLedgerEntries       AiCallLedger[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
@@ -37,6 +38,46 @@ model GptResponse {
   userId                    String
 
   content                   String
+
+  aiCallLedgerEntry         AiCallLedger?
+}
+
+model AiCallLedger {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                    String
+
+  gptResponse               GptResponse?    @relation(fields: [gptResponseId], references: [id])
+  gptResponseId             String?         @unique
+
+  operation                 String
+  status                    String
+  idempotencyKey            String
+  requestHash               String
+  reservedCreditAmount      Int             @default(0)
+  creditRefunded            Boolean         @default(false)
+
+  model                     String?
+  provider                  String?
+  providerRequestId         String?
+  promptTokens              Int?
+  completionTokens          Int?
+  totalTokens               Int?
+  estimatedCostCents        Float?
+  completedAt               DateTime?
+  durationMs                Int?
+  errorMessage              String?
+
+  @@unique([userId, operation, idempotencyKey])
+  @@index([userId, operation, createdAt])
+  @@index([userId, operation, requestHash, status])
+  @@index([operation, createdAt])
+  @@index([provider, createdAt])
+  @@index([model, createdAt])
+  @@index([status, createdAt])
 }
 
 model Task {
