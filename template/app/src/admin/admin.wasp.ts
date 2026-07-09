@@ -6,6 +6,8 @@ import { UsersDashboardPage } from "./dashboards/users/UsersDashboardPage" with 
 import { CalendarPage } from "./elements/calendar/CalendarPage" with { type: "ref" };
 import { SettingsPage } from "./elements/settings/SettingsPage" with { type: "ref" };
 import { ButtonsPage } from "./elements/ui-elements/ButtonsPage" with { type: "ref" };
+import { BlogPostsPage } from "../../blog-cms/BlogPostsPage" with { type: "ref" };
+import { PostEditorPage } from "../../blog-cms/PostEditorPage" with { type: "ref" };
 
 export const adminSpec: Spec = [
   route(
@@ -37,5 +39,20 @@ export const adminSpec: Spec = [
     "AdminMessagesRoute",
     "/admin/messages",
     page(MessagesPage, { authRequired: true }),
+  ),
+  route(
+    "AdminBlogRoute",
+    "/admin/blog",
+    page(BlogPostsPage, { authRequired: true }),
+  ),
+  route(
+    "AdminBlogNewRoute",
+    "/admin/blog/new",
+    page(PostEditorPage, { authRequired: true }),
+  ),
+  route(
+    "AdminBlogEditRoute",
+    "/admin/blog/:id/edit",
+    page(PostEditorPage, { authRequired: true }),
   ),
 ];
