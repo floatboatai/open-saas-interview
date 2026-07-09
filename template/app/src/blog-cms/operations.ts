@@ -1,4 +1,5 @@
 import { HttpError, prisma } from "wasp/server";
+import { type GetPublishedPostBySlugApi } from "wasp/server/api";
 import {
   type GetAllPosts,
   type GetPost,
@@ -499,4 +500,34 @@ export const deleteTag: DeleteTag<DeleteTagInput, { success: boolean }> = async 
   await context.entities.Tag.delete({ where: { id } });
 
   return { success: true };
+};
+
+// --- Public REST API ---
+
+export const getPublishedPostBySlugApi: GetPublishedPostBySlugApi = async (req, res, context) => {
+  const { slug } = req.params;
+  if (!slug || typeof slug !== "string") {
+    return res.status(400).json({ error: "Slug parameter is required" });
+  }
+
+  const post = await context.entities.Post.findUnique({
+    where: { slug },
+    include: {
+      author: { select: { id: true, username: true } },
+      tags: { include: { tag: { select: { id: true, name: true, slug: true } } } },
+    },
+  });
+
+  if (!post || post.status !== "PUBLISHED") {
+    return res.status(404).json({ error: "Post not found" });
+  }
+
+  const { tags, publishedAt, createdAt, updatedAt, ...rest } = post;
+  return res.json({
+    ...rest,
+    publishedAt: publishedAt?.toISOString() ?? null,
+    createdAt: createdAt.toISOString(),
+    updatedAt: updatedAt.toISOString(),
+    tags: tags.map((pt) => pt.tag),
+  });
 };

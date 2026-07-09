@@ -1,4 +1,4 @@
-import { action, query, type Spec } from "@wasp.sh/spec";
+import { action, api, query, type Spec } from "@wasp.sh/spec";
 
 import {
   getAllPosts,
@@ -11,6 +11,7 @@ import {
   getAllTags,
   createTag,
   deleteTag,
+  getPublishedPostBySlugApi,
 } from "./operations" with { type: "ref" };
 
 export const blogCmsSpec: Spec = [
@@ -28,4 +29,6 @@ export const blogCmsSpec: Spec = [
   query(getAllTags, { entities: ["Tag"] }),
   action(createTag, { entities: ["Tag"] }),
   action(deleteTag, { entities: ["Tag"] }),
+  // Public REST API
+  api("GetPublishedPostBySlugApi", "GET", "/api/blog/:slug", getPublishedPostBySlugApi),
 ];
