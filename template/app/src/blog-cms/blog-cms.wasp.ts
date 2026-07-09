@@ -30,5 +30,5 @@ export const blogCmsSpec: Spec = [
   action(createTag, { entities: ["Tag"] }),
   action(deleteTag, { entities: ["Tag"] }),
   // Public REST API
-  api("GetPublishedPostBySlugApi", "GET", "/api/blog/:slug", getPublishedPostBySlugApi),
+  api("GET", "/api/blog/:slug", getPublishedPostBySlugApi),
 ];
