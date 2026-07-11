@@ -4,9 +4,10 @@ import { App } from "./src/client/App" with { type: "ref" };
 import { NotFoundPage } from "./src/client/components/NotFoundPage" with { type: "ref" };
 import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
-import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
+import { seedBlogPosts, seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
+import { blogCmsSpec } from "./src/blog-cms/blog-cms.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
 import { head } from "./src/client/head.wasp";
@@ -18,7 +19,7 @@ import { userSpec } from "./src/user/user.wasp";
 
 export default app({
   name: "OpenSaaS",
-  wasp: { version: "^0.25.0" },
+  wasp: { version: "^0.24.0" },
   title: "My Open SaaS App",
   head,
   auth: authConfig,
@@ -27,6 +28,7 @@ export default app({
     seeds: [
       // Populates the database with a bunch of fake users to work with during development.
       seedMockUsers,
+      seedBlogPosts,
     ],
   },
   client: {
@@ -48,5 +50,6 @@ export default app({
     fileUploadSpec,
     analyticsSpec,
     adminSpec,
+    blogCmsSpec,
   ],
 });
