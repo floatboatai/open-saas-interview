@@ -1,5 +1,5 @@
 import { faker } from "@faker-js/faker";
-import type { PrismaClient } from "@prisma/client";
+import type { PostStatus, PrismaClient } from "@prisma/client";
 import { type User } from "wasp/entities";
 import {
   getSubscriptionPaymentPlanIds,
@@ -56,4 +56,74 @@ function generateMockUserData(): MockUserData {
       ? faker.helpers.arrayElement(getSubscriptionPaymentPlanIds())
       : null,
   };
+}
+
+export async function seedBlogPosts(prismaClient: PrismaClient) {
+  // Find the first admin user to assign as author
+  const adminUser = await prismaClient.user.findFirst({
+    where: { isAdmin: true },
+  });
+  if (!adminUser) {
+    console.warn("No admin user found, skipping blog post seed");
+    return;
+  }
+
+  // Create sample tags
+  const tags = await Promise.all([
+    prismaClient.tag.upsert({
+      where: { slug: "getting-started" },
+      update: {},
+      create: { name: "Getting Started", slug: "getting-started" },
+    }),
+    prismaClient.tag.upsert({
+      where: { slug: "tutorial" },
+      update: {},
+      create: { name: "Tutorial", slug: "tutorial" },
+    }),
+    prismaClient.tag.upsert({
+      where: { slug: "product-update" },
+      update: {},
+      create: { name: "Product Update", slug: "product-update" },
+    }),
+  ]);
+
+  // Create sample posts
+  await prismaClient.post.upsert({
+    where: { slug: "welcome-to-our-blog" },
+    update: {},
+    create: {
+      title: "Welcome to Our Blog",
+      slug: "welcome-to-our-blog",
+      content: `## Welcome!\n\nThis is the first post on our new blog. We're excited to share updates, tutorials, and insights with you.\n\n### What to Expect\n\n- **Weekly tutorials** on using the platform\n- **Product updates** and feature announcements\n- **Tips and tricks** to get the most out of your experience\n\nStay tuned for more!`,
+      excerpt: "Welcome to our blog! Read about what to expect and how to get started.",
+      status: "PUBLISHED" as PostStatus,
+      authorId: adminUser.id,
+      publishedAt: new Date(),
+      tags: {
+        create: [
+          { tagId: tags[0].id },
+          { tagId: tags[1].id },
+        ],
+      },
+    },
+  });
+
+  await prismaClient.post.upsert({
+    where: { slug: "getting-started-guide" },
+    update: {},
+    create: {
+      title: "Getting Started Guide",
+      slug: "getting-started-guide",
+      content: `## Getting Started\n\nFollow these steps to get up and running quickly.\n\n### Step 1: Create an Account\n\nSign up at the registration page with your email address.\n\n### Step 2: Configure Your Profile\n\nAdd your details and preferences in the account settings.\n\n### Step 3: Explore the Dashboard\n\nThe dashboard gives you an overview of your activity and metrics.`,
+      excerpt: "A step-by-step guide to getting started with our platform.",
+      status: "DRAFT" as PostStatus,
+      authorId: adminUser.id,
+      tags: {
+        create: [
+          { tagId: tags[0].id },
+          { tagId: tags[1].id },
+        ],
+      },
+    },
+  });
 }
