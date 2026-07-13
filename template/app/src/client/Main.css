@@ -324,6 +324,54 @@
 .apexcharts-yaxistooltip {
   @apply dark:bg-muted! dark:border-muted! dark:text-muted-foreground!;
 }
+
+/* Adds a restrained rainbow glass motion while a prompt optimization is running. */
+@keyframes prompt-glass-shift {
+  0%,
+  100% {
+    filter: blur(4px) saturate(125%) hue-rotate(0deg);
+    opacity: 0.68;
+  }
+  50% {
+    filter: blur(5px) saturate(140%) hue-rotate(180deg);
+    opacity: 0.9;
+  }
+}
+
+.prompt-glass-active {
+  isolation: isolate;
+}
+
+.prompt-glass-overlay {
+  position: absolute;
+  inset: -3px;
+  z-index: 0;
+  padding: 3px;
+  border-radius: 8px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 120deg,
+    rgb(255 92 92 / 55%),
+    rgb(255 213 92 / 52%),
+    rgb(109 235 142 / 52%),
+    rgb(91 190 255 / 55%),
+    rgb(170 125 255 / 52%),
+    rgb(255 92 177 / 55%),
+    rgb(255 92 92 / 55%)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: prompt-glass-shift 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-glass-overlay {
+    animation: none;
+  }
+}
 .apexcharts-xaxistooltip-bottom:after {
   @apply dark:border-b-muted!;
 }
