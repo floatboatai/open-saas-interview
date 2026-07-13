@@ -8,104 +8,612 @@ generator client {
 }
 
 model User {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  email                     String?         @unique
-  username                  String?         @unique
-  isAdmin                   Boolean         @default(false)
+  email    String? @unique
+  username String? @unique
+  isAdmin  Boolean @default(false)
 
-  paymentProcessorUserId    String?         @unique
-  lemonSqueezyCustomerPortalUrl String?     // You can delete this if you're not using Lemon Squeezy as your payments processor.
-  subscriptionStatus        String?         // 'active', 'cancel_at_period_end', 'past_due', 'deleted'
-  subscriptionPlan          String?         // 'hobby', 'pro'
-  datePaid                  DateTime?
-  credits                   Int             @default(3)
+  paymentProcessorUserId        String?   @unique
+  lemonSqueezyCustomerPortalUrl String? // You can delete this if you're not using Lemon Squeezy as your payments processor.
+  subscriptionStatus            String? // 'active', 'cancel_at_period_end', 'past_due', 'deleted'
+  subscriptionPlan              String? // 'hobby', 'pro'
+  datePaid                      DateTime?
+  credits                       Int       @default(3)
 
-  gptResponses              GptResponse[]
-  contactFormMessages       ContactFormMessage[]
-  tasks                     Task[]
-  files                     File[]
+  gptResponses        GptResponse[]
+  contactFormMessages ContactFormMessage[]
+  tasks               Task[]
+  files               File[]
+  agentRuns           AgentRun[]
+  promptDrafts        PromptDraft[]
+  promptJobs          PromptOptimizationJob[]
+  videoJobs           AnimationVideoJob[]
+  videoUsageEntries   VideoUsageLedger[]
+  aiUsageEntries      UsageLedger[]
+  adminAuditLogs      AdminAuditLog[]         @relation("AuditActor")
+  acknowledgedAlerts  Alert[]                 @relation("AlertAcknowledger")
+}
+
+// AgentRunStatus is the durable lifecycle exposed to users and operators.
+enum AgentRunStatus {
+  QUEUED
+  RUNNING
+  VALIDATING
+  REPAIRING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+// AgentRunMode distinguishes initial generation from artifact-based revision.
+enum AgentRunMode {
+  GENERATE
+  REVISE
+}
+
+// AgentStepKind identifies the resumable stages in the animation workflow.
+enum AgentStepKind {
+  OPTIMIZE
+  GENERATE
+  VALIDATE
+  REPAIR
+  FINALIZE
+}
+
+// AgentStepStatus tracks whether a checkpoint can be reused safely.
+enum AgentStepStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+  CANCELLED
+}
+
+// UsageLedgerType models immutable reservation and settlement entries.
+enum UsageLedgerType {
+  RESERVE
+  SETTLE
+  RELEASE
+}
+
+// AlertSeverity provides a stable ordering for the operator dashboard.
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+// PromptDraftStatus tracks the human approval boundary before generation.
+enum PromptDraftStatus {
+  OPEN
+  APPROVED
+  EXPIRED
+}
+
+// PromptVersionSource explains whether text came from the user or optimizer.
+enum PromptVersionSource {
+  ORIGINAL
+  USER_EDIT
+  AI_OPTIMIZED
+}
+
+// PromptOptimizationStatus tracks one durable optimization request.
+enum PromptOptimizationStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+// AnimationVideoStatus tracks capture, transcode, and object publication.
+enum AnimationVideoStatus {
+  QUEUED
+  CAPTURING
+  TRANSCODING
+  UPLOADING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+// AnimationVideoResolution restricts exports to bounded resource presets.
+enum AnimationVideoResolution {
+  HD_720
+  FULL_HD_1080
+}
+
+// AnimationVideoFormat identifies the two downloadable output assets.
+enum AnimationVideoFormat {
+  MP4
+  WEBM
+}
+
+// AgentRun is the application-owned source of truth above PgBoss delivery state.
+model AgentRun {
+  id                String    @id @default(uuid())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  deadlineAt        DateTime
+  heartbeatAt       DateTime?
+  leaseToken        String?
+  leaseExpiresAt    DateTime?
+  cancelRequestedAt DateTime?
+
+  user        User       @relation(fields: [userId], references: [id])
+  userId      String
+  parent      AgentRun?  @relation("AgentRunRetries", fields: [parentRunId], references: [id])
+  parentRunId String?
+  retries     AgentRun[] @relation("AgentRunRetries")
+
+  idempotencyKey     String
+  mode               AgentRunMode   @default(GENERATE)
+  threadId           String
+  status             AgentRunStatus @default(QUEUED)
+  currentStep        AgentStepKind?
+  optimizePrompt     Boolean        @default(true)
+  pgBossJobId        String?
+  dispatchAttempts   Int            @default(0)
+  lastDispatchError  String?
+  reservedCostMicros Int            @default(0)
+  actualCostMicros   Int            @default(0)
+  errorCategory      String?
+  errorMessage       String?
+
+  promptCiphertext          String?
+  promptIv                  String?
+  promptAuthTag             String?
+  promptKeyVersion          Int?
+  promptHash                String
+  approvedPromptCiphertext  String?
+  approvedPromptIv          String?
+  approvedPromptAuthTag     String?
+  approvedPromptKeyVersion  Int?
+  approvedPromptHash        String?
+  optimizedPromptCiphertext String?
+  optimizedPromptIv         String?
+  optimizedPromptAuthTag    String?
+  optimizedPromptKeyVersion Int?
+  optimizedPromptScore      Int?
+  optimizedPromptMetadata   Json?
+  revisionBaseCiphertext    String?
+  revisionBaseIv            String?
+  revisionBaseAuthTag       String?
+  revisionBaseKeyVersion    Int?
+  revisionBaseHash          String?
+  sensitiveContentPurgedAt  DateTime?
+
+  promptDraft             PromptDraft?   @relation("AgentRunPromptDraft", fields: [promptDraftId], references: [id], onDelete: SetNull)
+  promptDraftId           String?
+  approvedPromptVersion   PromptVersion? @relation("AgentRunApprovedPromptVersion", fields: [approvedPromptVersionId], references: [id], onDelete: SetNull)
+  approvedPromptVersionId String?
+  promptDraftSources      PromptDraft[]  @relation("PromptDraftSourceRun")
+
+  steps        AgentStep[]
+  invocations  AiInvocation[]
+  artifact     AnimationArtifact?
+  videoJobs    AnimationVideoJob[]
+  usageEntries UsageLedger[]
+  alerts       Alert[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, createdAt])
+  @@index([userId, threadId, createdAt])
+  @@index([status, pgBossJobId, createdAt])
+}
+
+// PromptDraft owns a resumable human-in-the-loop prompt review session.
+model PromptDraft {
+  id                       String            @id @default(uuid())
+  createdAt                DateTime          @default(now())
+  updatedAt                DateTime          @updatedAt
+  expiresAt                DateTime
+  approvedAt               DateTime?
+  status                   PromptDraftStatus @default(OPEN)
+  mode                     AgentRunMode
+  idempotencyKey           String
+  user                     User              @relation(fields: [userId], references: [id])
+  userId                   String
+  sourceRun                AgentRun?         @relation("PromptDraftSourceRun", fields: [sourceRunId], references: [id], onDelete: SetNull)
+  sourceRunId              String?
+  currentVersionId         String?
+  approvedVersionId        String?
+  revisionBaseCiphertext   String?
+  revisionBaseIv           String?
+  revisionBaseAuthTag      String?
+  revisionBaseKeyVersion   Int?
+  revisionBaseHash         String?
+  sensitiveContentPurgedAt DateTime?
+
+  versions         PromptVersion[]
+  optimizationJobs PromptOptimizationJob[]
+  runs             AgentRun[]              @relation("AgentRunPromptDraft")
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, updatedAt])
+  @@index([status, expiresAt])
+}
+
+// PromptVersion stores one immutable encrypted candidate in a draft lineage.
+model PromptVersion {
+  id                       String              @id @default(uuid())
+  createdAt                DateTime            @default(now())
+  draft                    PromptDraft         @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  draftId                  String
+  parent                   PromptVersion?      @relation("PromptVersionLineage", fields: [parentVersionId], references: [id], onDelete: SetNull)
+  parentVersionId          String?
+  children                 PromptVersion[]     @relation("PromptVersionLineage")
+  sequence                 Int
+  source                   PromptVersionSource
+  contentCiphertext        String?
+  contentIv                String?
+  contentAuthTag           String?
+  contentKeyVersion        Int?
+  contentHash              String
+  score                    Int?
+  metadata                 Json?
+  sensitiveContentPurgedAt DateTime?
+
+  optimizationInputs  PromptOptimizationJob[] @relation("PromptOptimizationInput")
+  optimizationOutputs PromptOptimizationJob[] @relation("PromptOptimizationOutput")
+  approvedRuns        AgentRun[]              @relation("AgentRunApprovedPromptVersion")
+
+  @@unique([draftId, sequence])
+  @@index([draftId, createdAt])
+}
+
+// PromptOptimizationJob is a durable outbox and execution record for one click.
+model PromptOptimizationJob {
+  id                 String                   @id @default(uuid())
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  deadlineAt         DateTime
+  heartbeatAt        DateTime?
+  cancelRequestedAt  DateTime?
+  status             PromptOptimizationStatus @default(QUEUED)
+  idempotencyKey     String
+  pgBossJobId        String?
+  dispatchAttempts   Int                      @default(0)
+  lastDispatchError  String?
+  attemptCount       Int                      @default(0)
+  reservedCostMicros Int                      @default(0)
+  actualCostMicros   Int                      @default(0)
+  errorCategory      String?
+  errorMessage       String?
+  user               User                     @relation(fields: [userId], references: [id])
+  userId             String
+  draft              PromptDraft              @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  draftId            String
+  inputVersion       PromptVersion            @relation("PromptOptimizationInput", fields: [inputVersionId], references: [id])
+  inputVersionId     String
+  outputVersion      PromptVersion?           @relation("PromptOptimizationOutput", fields: [outputVersionId], references: [id], onDelete: SetNull)
+  outputVersionId    String?
+
+  invocations  AiInvocation[]
+  usageEntries UsageLedger[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, createdAt])
+  @@index([status, pgBossJobId, createdAt])
+}
+
+// AgentStep stores an encrypted checkpoint for step-level recovery.
+model AgentStep {
+  id         String    @id @default(uuid())
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  run                  AgentRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId                String
+  kind                 AgentStepKind
+  sequence             Int
+  status               AgentStepStatus @default(PENDING)
+  attemptCount         Int             @default(0)
+  errorCategory        String?
+  errorMessage         String?
+  checkpointCiphertext String?
+  checkpointIv         String?
+  checkpointAuthTag    String?
+  checkpointKeyVersion Int?
+  checkpointHash       String?
+
+  invocations AiInvocation[]
+
+  @@unique([runId, kind])
+  @@index([runId, sequence])
+}
+
+// AiInvocation captures one provider attempt without exposing sensitive payloads in list APIs.
+model AiInvocation {
+  id         String    @id @default(uuid())
+  createdAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  run                      AgentRun?              @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId                    String?
+  step                     AgentStep?             @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  stepId                   String?
+  promptOptimizationJob    PromptOptimizationJob? @relation(fields: [promptOptimizationJobId], references: [id], onDelete: Cascade)
+  promptOptimizationJobId  String?
+  provider                 String
+  model                    String
+  attempt                  Int
+  providerRequestId        String?
+  durationMs               Int?
+  inputTokens              Int?
+  outputTokens             Int?
+  costMicros               Int                    @default(0)
+  schemaValid              Boolean?
+  errorCategory            String?
+  errorCode                String?
+  responseCiphertext       String?
+  responseIv               String?
+  responseAuthTag          String?
+  responseKeyVersion       Int?
+  responseHash             String?
+  sensitiveContentPurgedAt DateTime?
+
+  alerts Alert[]
+
+  @@unique([stepId, attempt])
+  @@unique([promptOptimizationJobId, attempt])
+  @@index([runId, createdAt])
+  @@index([errorCategory, createdAt])
+}
+
+// AnimationArtifact contains only code that passed the server-side validator.
+model AnimationArtifact {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  run              AgentRun            @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId            String              @unique
+  title            String
+  html             String
+  css              String
+  javascript       String
+  explanation      String
+  warnings         Json
+  validationReport Json
+  contentHash      String
+  videoJobs        AnimationVideoJob[]
+}
+
+// UsageLedger is append-only at the application API layer.
+model UsageLedger {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  user                    User                   @relation(fields: [userId], references: [id])
+  userId                  String
+  run                     AgentRun?              @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId                   String?
+  promptOptimizationJob   PromptOptimizationJob? @relation(fields: [promptOptimizationJobId], references: [id], onDelete: Cascade)
+  promptOptimizationJobId String?
+  type                    UsageLedgerType
+  amountMicros            Int
+  budgetDate              DateTime
+  description             String
+
+  @@unique([runId, type])
+  @@unique([promptOptimizationJobId, type])
+  @@index([userId, budgetDate])
+}
+
+// AnimationVideoJob owns one immutable artifact snapshot and export lifecycle.
+model AnimationVideoJob {
+  id                         String                   @id @default(uuid())
+  createdAt                  DateTime                 @default(now())
+  updatedAt                  DateTime                 @updatedAt
+  startedAt                  DateTime?
+  finishedAt                 DateTime?
+  expiresAt                  DateTime
+  heartbeatAt                DateTime?
+  leaseToken                 String?
+  leaseExpiresAt             DateTime?
+  cancelRequestedAt          DateTime?
+  deletedAt                  DateTime?
+  status                     AnimationVideoStatus     @default(QUEUED)
+  progress                   Int                      @default(0)
+  durationSeconds            Int
+  actualDurationSeconds      Int                      @default(0)
+  resolution                 AnimationVideoResolution
+  fps                        Int                      @default(30)
+  idempotencyKey             String
+  pgBossJobId                String?
+  dispatchAttempts           Int                      @default(0)
+  attemptCount               Int                      @default(0)
+  lastDispatchError          String?
+  errorCategory              String?
+  errorMessage               String?
+  artifactSnapshotCiphertext String?
+  artifactSnapshotIv         String?
+  artifactSnapshotAuthTag    String?
+  artifactSnapshotKeyVersion Int?
+  artifactSnapshotHash       String?
+  user                       User                     @relation(fields: [userId], references: [id])
+  userId                     String
+  run                        AgentRun                 @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId                      String
+  artifact                   AnimationArtifact?       @relation(fields: [artifactId], references: [id], onDelete: SetNull)
+  artifactId                 String?
+  parent                     AnimationVideoJob?       @relation("AnimationVideoRetries", fields: [parentJobId], references: [id], onDelete: SetNull)
+  parentJobId                String?
+  retries                    AnimationVideoJob[]      @relation("AnimationVideoRetries")
+
+  assets       AnimationVideoAsset[]
+  usageEntries VideoUsageLedger[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([runId, createdAt])
+  @@index([userId, status, createdAt])
+  @@index([status, pgBossJobId, createdAt])
+  @@index([expiresAt, deletedAt])
+}
+
+// AnimationVideoAsset stores one published MP4 or WebM object descriptor.
+model AnimationVideoAsset {
+  id          String               @id @default(uuid())
+  createdAt   DateTime             @default(now())
+  job         AnimationVideoJob    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobId       String
+  format      AnimationVideoFormat
+  storageKey  String
+  mimeType    String
+  sizeBytes   Int
+  contentHash String
+
+  @@unique([jobId, format])
+}
+
+// VideoUsageLedger applies immutable daily-second accounting to video jobs.
+model VideoUsageLedger {
+  id            String            @id @default(uuid())
+  createdAt     DateTime          @default(now())
+  user          User              @relation(fields: [userId], references: [id])
+  userId        String
+  job           AnimationVideoJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobId         String
+  type          UsageLedgerType
+  amountSeconds Int
+  budgetDate    DateTime
+  description   String
+
+  @@unique([jobId, type])
+  @@index([userId, budgetDate])
+}
+
+// Alert stores deduplicated operational findings for the admin console.
+model Alert {
+  id             String    @id @default(uuid())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  lastSeenAt     DateTime  @default(now())
+  acknowledgedAt DateTime?
+
+  dedupeKey        String        @unique
+  type             String
+  severity         AlertSeverity
+  title            String
+  details          Json?
+  occurrenceCount  Int           @default(1)
+  run              AgentRun?     @relation(fields: [runId], references: [id], onDelete: SetNull)
+  runId            String?
+  invocation       AiInvocation? @relation(fields: [invocationId], references: [id], onDelete: SetNull)
+  invocationId     String?
+  acknowledgedBy   User?         @relation("AlertAcknowledger", fields: [acknowledgedById], references: [id])
+  acknowledgedById String?
+
+  @@index([acknowledgedAt, severity, lastSeenAt])
+}
+
+// AdminAuditLog records privileged operations and has no update/delete operation.
+model AdminAuditLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  actor      User   @relation("AuditActor", fields: [actorId], references: [id])
+  actorId    String
+  action     String
+  targetType String
+  targetId   String
+  reason     String
+  requestId  String
+  metadata   Json?
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId, createdAt])
 }
 
 model GptResponse {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
-  updatedAt                 DateTime        @updatedAt
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  content                   String
+  content String
 }
 
 model Task {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  description               String
-  time                      String          @default("1")
-  isDone                    Boolean         @default(false)
+  description String
+  time        String  @default("1")
+  isDone      Boolean @default(false)
 }
 
 model File {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  name                      String
-  type                      String
-  s3Key                     String
+  name  String
+  type  String
+  s3Key String
 }
 
 model DailyStats {
-  id                               Int             @id @default(autoincrement())
-  date                             DateTime        @default(now()) @unique
+  id   Int      @id @default(autoincrement())
+  date DateTime @unique @default(now())
 
-  totalViews                       Int             @default(0)
-  prevDayViewsChangePercent        String          @default("0")
-  userCount                        Int             @default(0)
-  paidUserCount                    Int             @default(0)
-  userDelta                        Int             @default(0)
-  paidUserDelta                    Int             @default(0)
-  totalRevenue                     Float           @default(0)
-  totalProfit                      Float           @default(0)
+  totalViews                Int    @default(0)
+  prevDayViewsChangePercent String @default("0")
+  userCount                 Int    @default(0)
+  paidUserCount             Int    @default(0)
+  userDelta                 Int    @default(0)
+  paidUserDelta             Int    @default(0)
+  totalRevenue              Float  @default(0)
+  totalProfit               Float  @default(0)
 
-  sources                          PageViewSource[]
+  sources PageViewSource[]
 }
 
 model PageViewSource {
+  name String
+  date DateTime @default(now())
+
+  dailyStats   DailyStats? @relation(fields: [dailyStatsId], references: [id])
+  dailyStatsId Int?
+
+  visitors Int
+
   @@id([date, name])
-  name                     String
-  date                     DateTime        @default(now())
-
-  dailyStats               DailyStats?     @relation(fields: [dailyStatsId], references: [id])
-  dailyStatsId             Int?
-
-  visitors                 Int
 }
 
 model Logs {
-  id                       Int             @id @default(autoincrement())
-  createdAt                DateTime        @default(now())
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
 
-  message                  String
-  level                    String
+  message String
+  level   String
 }
 
 model ContactFormMessage {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  content                   String
-  isRead                    Boolean         @default(false)
-  repliedAt                 DateTime?
+  content   String
+  isRead    Boolean   @default(false)
+  repliedAt DateTime?
 }
