@@ -15,6 +15,8 @@ export const marketingNavigationItems: NavigationItem[] = [
 
 export const demoNavigationitems: NavigationItem[] = [
   { name: "AI Scheduler", to: routes.DemoAppRoute.to },
+  { name: "Prompt Optimizer", to: routes.PromptOptimizerRoute.to },
+  { name: "HTML Animation", to: routes.HtmlAnimationRoute.to },
   { name: "File Upload", to: routes.FileUploadRoute.to },
   ...staticNavigationItems,
 ] as const;

@@ -1,6 +1,6 @@
 import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
+import type { GptResponse, PromptOptimization, Task, User } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
@@ -8,11 +8,18 @@ import type {
   GenerateGptResponse,
   GetAllTasksByUser,
   GetGptResponses,
+  GetPromptOptimizations,
+  OptimizePrompt,
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
+import {
+  type OptimizedPromptResult,
+  type OptimizePromptOutput,
+  optimizedPromptSchema,
+} from "./promptOptimizer";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
@@ -96,6 +103,72 @@ export const generateGptResponse: GenerateGptResponse<
   await prisma.$transaction(transactions);
 
   return generatedSchedule;
+};
+
+const optimizePromptInputSchema = z.object({
+  prompt: z.string().trim().min(10).max(2000),
+});
+
+type OptimizePromptInput = z.infer<typeof optimizePromptInputSchema>;
+
+export const optimizePrompt: OptimizePrompt<
+  OptimizePromptInput,
+  OptimizePromptOutput
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(
+      401,
+      "Only authenticated users are allowed to perform this operation",
+    );
+  }
+
+  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+    optimizePromptInputSchema,
+    rawArgs,
+  );
+
+  if (!isUserSubscribed(context.user) && context.user.credits <= 0) {
+    throw new HttpError(402, "User has no subscription and is out of credits");
+  }
+
+  const optimizationResult = await optimizePromptWithGpt(prompt);
+  if (optimizationResult === null) {
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  const output: OptimizePromptOutput = {
+    originalPrompt: prompt,
+    ...optimizationResult,
+  };
+
+  const transactions: PrismaPromise<
+    GptResponse | User | PromptOptimization
+  >[] = [
+    context.entities.PromptOptimization.create({
+      data: {
+        user: { connect: { id: context.user.id } },
+        originalPrompt: prompt,
+        optimizedPrompt: optimizationResult.optimizedPrompt,
+        content: JSON.stringify(output),
+      },
+    }),
+  ];
+
+  if (!isUserSubscribed(context.user)) {
+    transactions.push(
+      context.entities.User.update({
+        where: { id: context.user.id },
+        data: { credits: { decrement: 1 } },
+      }),
+    );
+  }
+
+  await prisma.$transaction(transactions);
+
+  return output;
 };
 
 function isUserSubscribed(user: User) {
@@ -204,6 +277,26 @@ export const deleteTask: DeleteTask<DeleteTaskInput, Task> = async (
 //#endregion
 
 //#region Queries
+export const getPromptOptimizations: GetPromptOptimizations<
+  void,
+  { id: string; createdAt: Date; originalPrompt: string; optimizedPrompt: string; content: string }[]
+> = async (_args, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+  return context.entities.PromptOptimization.findMany({
+    where: {
+      user: {
+        id: context.user.id,
+      },
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+    take: 10,
+  });
+};
+
 export const getGptResponses: GetGptResponses<void, GptResponse[]> = async (
   _args,
   context,
@@ -289,5 +382,50 @@ async function generateScheduleWithGpt(
 
   return gptResponse !== undefined
     ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
+    : null;
+}
+
+async function optimizePromptWithGpt(
+  prompt: string,
+): Promise<OptimizedPromptResult | null> {
+  const completion = await openAi.chat.completions.create({
+    model: "gpt-3.5-turbo",
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are an expert prompt engineer. Analyze the user's prompt, score it on clarity, specificity, and actionability (0-10 each), then rewrite it to be significantly better for an AI assistant. The rewrite should preserve the user's intent while adding structure, constraints, and output expectations where helpful. Be concise but thorough.",
+      },
+      {
+        role: "user",
+        content: `Optimize this prompt:\n\n"""${prompt}"""`,
+      },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "optimizePrompt",
+          description:
+            "Scores the original prompt and returns an improved rewrite with updated scores",
+          parameters: z.toJSONSchema(optimizedPromptSchema),
+        },
+      },
+    ],
+    tool_choice: {
+      type: "function",
+      function: {
+        name: "optimizePrompt",
+      },
+    },
+    temperature: 0.7,
+  });
+
+  const gptResponse = completion.choices[0].message.tool_calls?.find(
+    (call) => call.type === "function",
+  )?.function.arguments;
+
+  return gptResponse !== undefined
+    ? optimizedPromptSchema.parse(JSON.parse(gptResponse))
     : null;
 }
