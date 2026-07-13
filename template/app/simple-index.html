@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>提示词优化器</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', 'Open Sans', 'Helvetica Neue', sans-serif; }
+        .score-good { background-color: #dcfce7; color: #166534; }
+        .score-medium { background-color: #fef3c7; color: #92400e; }
+        .score-bad { background-color: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState } = React;
+
+        function PromptOptimizer() {
+            const [originalPrompt, setOriginalPrompt] = useState('');
+            const [optimizedPrompt, setOptimizedPrompt] = useState('');
+            const [originalScore, setOriginalScore] = useState(null);
+            const [optimizedScore, setOptimizedScore] = useState(null);
+            const [improvements, setImprovements] = useState('');
+            const [isOptimizing, setIsOptimizing] = useState(false);
+
+            const handleOptimize = async () => {
+                if (!originalPrompt.trim()) {
+                    alert('请输入提示词');
+                    return;
+                }
+
+                setIsOptimizing(true);
+                try {
+                    const response = await fetch('http://localhost:3003/api/optimize-prompt', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ originalPrompt })
+                    });
+
+                    console.log('Response status:', response.status);
+
+                    if (!response.ok) {
+                        const errorData = await response.json();
+                        console.error('API Error:', errorData);
+                        throw new Error(errorData.error || `请求失败: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    console.log('API Response:', data);
+                    console.log('Data type:', typeof data);
+                    console.log('Data keys:', Object.keys(data));
+
+                    // 后端返回 {success: true, data: {...}}，数据在 data.data 中
+                    const result = data.data || data;
+                    console.log('Result:', result);
+                    console.log('optimizedPrompt:', result.optimizedPrompt);
+                    console.log('originalScore:', result.originalScore);
+                    console.log('optimizedScore:', result.optimizedScore);
+                    console.log('improvements:', result.improvements);
+
+                    // 确保响应格式正确
+                    if (!result) {
+                        throw new Error('响应格式不正确');
+                    }
+
+                    // 直接使用后端返回的数据
+                    setOptimizedPrompt(result.optimizedPrompt || '');
+                    setOriginalScore(Number(result.originalScore) || Number(result.originScore) || 0);
+                    setOptimizedScore(Number(result.optimizedScore) || Number(result.newScore) || 0);
+                    setImprovements(Array.isArray(result.improvements) ? result.improvements.join(', ') : '');
+                } catch (error) {
+                    console.error('优化失败:', error);
+                    alert(`优化失败: ${error.message}`);
+                } finally {
+                    setIsOptimizing(false);
+                }
+            };
+
+            const getScoreClass = (score) => {
+                if (!score) return 'score-bad';
+                if (score >= 80) return 'score-good';
+                if (score >= 60) return 'score-medium';
+                return 'score-bad';
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-50 py-8">
+                    <div className="max-w-6xl mx-auto px-4">
+                        <h1 className="text-4xl font-bold text-center mb-8">
+                            <span className="text-blue-600">提示词</span> 优化器
+                        </h1>
+                        <p className="text-gray-600 text-center mb-12 max-w-2xl mx-auto">
+                            使用 AI 优化您的提示词，获得更清晰、更具体的提示词以获得更好的结果。
+                        </p>
+
+                        <div className="grid lg:grid-cols-2 gap-8">
+                            {/* Left Column */}
+                            <div className="space-y-6">
+                                <div className="bg-white rounded-lg shadow p-6">
+                                    <h2 className="text-xl font-semibold mb-4">输入提示词</h2>
+                                    <textarea
+                                        className="w-full p-3 border border-gray-300 rounded-lg mb-4 resize-none"
+                                        rows={4}
+                                        placeholder="在这里输入您的原始提示词..."
+                                        value={originalPrompt}
+                                        onChange={(e) => setOriginalPrompt(e.target.value)}
+                                    />
+                                    <button
+                                        className="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
+                                        onClick={handleOptimize}
+                                        disabled={isOptimizing || !originalPrompt.trim()}
+                                    >
+                                        {isOptimizing ? '正在优化...' : '优化提示词'}
+                                    </button>
+                                </div>
+
+                                {originalPrompt && (
+                                    <div className="bg-white rounded-lg shadow p-6">
+                                        <h2 className="text-xl font-semibold mb-4 flex justify-between items-center">
+                                            <span>原始提示词</span>
+                                            {originalScore && (
+                                                <span className={`px-3 py-1 rounded-full text-sm font-medium ${getScoreClass(originalScore)}`}>
+                                                    评分: {originalScore}/100
+                                                </span>
+                                            )}
+                                        </h2>
+                                        <div className="whitespace-pre-wrap">{originalPrompt}</div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Right Column */}
+                            <div className="space-y-6">
+                                {optimizedPrompt && (
+                                    <div className="bg-white rounded-lg shadow p-6">
+                                        <h2 className="text-xl font-semibold mb-4 flex justify-between items-center">
+                                            <span>优化后提示词</span>
+                                            {optimizedScore && (
+                                                <span className={`px-3 py-1 rounded-full text-sm font-medium ${getScoreClass(optimizedScore)}`}>
+                                                    评分: {optimizedScore}/100
+                                                </span>
+                                            )}
+                                        </h2>
+                                        <div className="whitespace-pre-wrap">{optimizedPrompt}</div>
+                                    </div>
+                                )}
+
+                                {improvements && (
+                                    <div className="bg-white rounded-lg shadow p-6">
+                                        <h2 className="text-xl font-semibold mb-4">优化说明</h2>
+                                        <ul className="space-y-2">
+                                            {improvements.split(/[,.]\s*/).filter(Boolean).map((improvement, index) => (
+                                                <li key={index} className="flex items-start">
+                                                    <span className="mr-2 text-green-500">•</span>
+                                                    <span>{improvement}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+
+                                {optimizedScore && originalScore && (
+                                    <div className="bg-white rounded-lg shadow p-6">
+                                        <h2 className="text-xl font-semibold mb-4">评分对比</h2>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="text-center">
+                                                <div className="text-gray-500 text-sm mb-1">原始评分</div>
+                                                <div className="text-2xl font-bold">{originalScore}/100</div>
+                                            </div>
+                                            <div className="text-center">
+                                                <div className="text-gray-500 text-sm mb-1">优化后评分</div>
+                                                <div className="text-2xl font-bold">{optimizedScore}/100</div>
+                                            </div>
+                                        </div>
+                                        {optimizedScore > originalScore && (
+                                            <div className="mt-4 text-center font-medium text-green-600">
+                                                提升 +{optimizedScore - originalScore} 分！
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<PromptOptimizer />);
+    </script>
+</body>
+</html>
