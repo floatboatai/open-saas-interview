@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Outlet, useLocation } from "react-router";
-import { routes } from "wasp/client/router";
+import { Outlet, useLocation } from "react-router-dom";
 import { Toaster } from "../client/components/ui/toaster";
 import "./Main.css";
 import { NavBar } from "./components/NavBar/NavBar";
@@ -11,15 +10,16 @@ import {
 import { CookieConsentBanner } from "./components/cookie-consent/Banner";
 
 /**
- * use this component to wrap all child components
+ * Use this component to wrap all child components
  * this is useful for templates, themes, and context
  */
 export function App() {
   const location = useLocation();
+
   const isMarketingPage = useMemo(() => {
     return (
-      location.pathname === routes.LandingPageRoute.to ||
-      location.pathname === routes.PricingPageRoute.to
+      location.pathname === "/" ||
+      location.pathname === "/pricing"
     );
   }, [location]);
 
@@ -29,13 +29,13 @@ export function App() {
 
   const shouldDisplayAppNavBar = useMemo(() => {
     return (
-      location.pathname !== routes.LoginRoute.build() &&
-      location.pathname !== routes.SignupRoute.build()
+      location.pathname !== "/login" &&
+      location.pathname !== "/signup"
     );
   }, [location]);
 
   const isAdminDashboard = useMemo(() => {
-    return location.pathname.startsWith(routes.AdminRoute.to);
+    return location.pathname.startsWith("/admin");
   }, [location]);
 
   useEffect(() => {
