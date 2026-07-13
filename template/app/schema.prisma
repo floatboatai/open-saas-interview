@@ -23,6 +23,8 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  promptOptimizations       PromptOptimization[]
+  htmlAnimations            HtmlAnimation[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
@@ -37,6 +39,31 @@ model GptResponse {
   userId                    String
 
   content                   String
+}
+
+model PromptOptimization {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  originalPrompt            String
+  optimizedPrompt           String
+  content                   String
+}
+
+model HtmlAnimation {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  prompt                    String
+  title                     String
+  description               String
+  html                      String
 }
 
 model Task {

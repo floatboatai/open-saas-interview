@@ -44,7 +44,14 @@ export function DemoAppPage() {
         <p className="text-muted-foreground mx-auto mt-6 max-w-2xl text-center text-lg leading-8">
           This example app uses OpenAI's chat completions with function calling
           to return a structured JSON object. Try it out, enter your day's
-          tasks, and let AI do the rest!
+          tasks, and let AI do the rest!{" "}
+          <Link
+            to={routes.PromptOptimizerRoute.to}
+            className="text-primary font-medium underline-offset-4 hover:underline"
+          >
+            Optimize your prompts first
+          </Link>
+          .
         </p>
         {/* begin AI-powered Todo List */}
         <Card className="bg-muted/10 my-8">
