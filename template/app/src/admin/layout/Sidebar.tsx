@@ -4,6 +4,7 @@ import {
   ChevronUp,
   LayoutDashboard,
   LayoutTemplate,
+  MonitorCog,
   Settings,
   Sheet,
   X,
@@ -20,6 +21,7 @@ interface SidebarProps {
   setSidebarOpen: (arg: boolean) => void;
 }
 
+/** Renders the responsive admin navigation below modal portal layers. */
 export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
   const location = useLocation();
   const { pathname } = location;
@@ -71,7 +73,7 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
     <aside
       ref={sidebar}
       className={cn(
-        "bg-muted z-9999 w-72.5 absolute left-0 top-0 flex h-screen flex-col overflow-y-hidden border-r duration-300 ease-linear lg:static lg:translate-x-0",
+        "bg-muted w-72.5 absolute left-0 top-0 z-40 flex h-screen flex-col overflow-y-hidden border-r duration-300 ease-linear lg:static lg:translate-x-0",
         {
           "translate-x-0": sidebarOpen,
           "-translate-x-full": !sidebarOpen,
@@ -122,6 +124,22 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
                 <LayoutDashboard />
                 Dashboard
               </NavLink>
+
+              <li>
+                <NavLink
+                  to={routes.AdminAgentRuntimeRoute.to}
+                  end
+                  className={({ isActive }) =>
+                    cn(
+                      "text-muted-foreground hover:bg-accent hover:text-accent-foreground group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium duration-300 ease-in-out",
+                      { "bg-accent text-accent-foreground": isActive },
+                    )
+                  }
+                >
+                  <MonitorCog />
+                  Agent Runtime
+                </NavLink>
+              </li>
 
               {/* <!-- Menu Item Dashboard --> */}
 
