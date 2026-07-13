@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI HTML 动画生成器</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif; }
+        .code-block { background: #1e293b; color: #e2e8f0; font-family: 'Consolas', 'Monaco', monospace; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function AnimationGenerator() {
+            const [prompt, setPrompt] = useState('');
+            const [isGenerating, setIsGenerating] = useState(false);
+            const [currentAnimation, setCurrentAnimation] = useState(null);
+            const [history, setHistory] = useState([]);
+            const [error, setError] = useState('');
+            const [showCode, setShowCode] = useState(false);
+            const previewRef = useRef(null);
+
+            // 加载历史记录
+            const loadHistory = async () => {
+                try {
+                    const res = await fetch('http://localhost:3003/api/animations');
+                    const data = await res.json();
+                    if (data.success) setHistory(data.data);
+                } catch (e) {
+                    console.error('加载历史失败:', e);
+                }
+            };
+
+            useEffect(() => {
+                loadHistory();
+            }, []);
+
+            // 生成动画
+            const handleGenerate = async () => {
+                if (!prompt.trim()) {
+                    setError('请输入动画描述');
+                    return;
+                }
+                setIsGenerating(true);
+                setError('');
+                try {
+                    const res = await fetch('http://localhost:3003/api/generate-animation', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ prompt })
+                    });
+                    if (!res.ok) {
+                        const err = await res.json();
+                        throw new Error(err.error || '生成失败');
+                    }
+                    const data = await res.json();
+                    setCurrentAnimation(data.data);
+                    loadHistory();
+                } catch (e) {
+                    setError(`生成失败: ${e.message}`);
+                } finally {
+                    setIsGenerating(false);
+                }
+            };
+
+            // 查看历史记录
+            const handleSelectHistory = async (id) => {
+                try {
+                    const res = await fetch(`http://localhost:3003/api/animations/${id}`);
+                    const data = await res.json();
+                    if (data.success) {
+                        setCurrentAnimation(data.data);
+                        setShowCode(false);
+                    }
+                } catch (e) {
+                    setError('加载详情失败');
+                }
+            };
+
+            // 复制代码
+            const handleCopyCode = () => {
+                if (!currentAnimation) return;
+                navigator.clipboard.writeText(currentAnimation.code).then(() => {
+                    alert('代码已复制到剪贴板');
+                });
+            };
+
+            // 在新窗口打开预览
+            const handleOpenNewTab = () => {
+                if (!currentAnimation) return;
+                const blob = new Blob([currentAnimation.code], { type: 'text/html' });
+                const url = URL.createObjectURL(blob);
+                window.open(url, '_blank');
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    {/* 顶部导航 */}
+                    <nav className="bg-white shadow-sm border-b">
+                        <div className="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
+                            <h1 className="text-xl font-bold text-gray-800">
+                                <span className="text-purple-600">AI</span> HTML 动画生成器
+                            </h1>
+                            <a href="/simple-index.html" className="text-sm text-gray-600 hover:text-purple-600">
+                                ← 提示词优化器
+                            </a>
+                        </div>
+                    </nav>
+
+                    <div className="max-w-7xl mx-auto px-4 py-8">
+                        <div className="grid lg:grid-cols-3 gap-6">
+                            {/* 左侧：输入 + 历史 */}
+                            <div className="lg:col-span-1 space-y-6">
+                                {/* 输入区 */}
+                                <div className="bg-white rounded-lg shadow p-6">
+                                    <h2 className="text-lg font-semibold mb-3">描述你的动画</h2>
+                                    <textarea
+                                        className="w-full p-3 border border-gray-300 rounded-lg mb-3 resize-none focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                        rows={5}
+                                        placeholder="例如：一个旋转的彩色立方体，背景渐变，带粒子效果..."
+                                        value={prompt}
+                                        onChange={(e) => setPrompt(e.target.value)}
+                                    />
+                                    <button
+                                        className="w-full bg-purple-600 text-white py-2 px-4 rounded-lg hover:bg-purple-700 disabled:bg-gray-400 transition"
+                                        onClick={handleGenerate}
+                                        disabled={isGenerating || !prompt.trim()}
+                                    >
+                                        {isGenerating ? '正在生成...' : '生成动画'}
+                                    </button>
+                                    {error && (
+                                        <p className="mt-2 text-sm text-red-600">{error}</p>
+                                    )}
+                                    <div className="mt-3 text-xs text-gray-500">
+                                        <p>提示：描述越具体，生成效果越好</p>
+                                        <p className="mt-1">示例：</p>
+                                        <ul className="list-disc list-inside mt-1 space-y-1">
+                                            <li>弹跳的小球，带阴影和重力效果</li>
+                                            <li>旋转的星空背景，流星划过</li>
+                                            <li>加载中的圆环旋转动画</li>
+                                        </ul>
+                                    </div>
+                                </div>
+
+                                {/* 历史记录 */}
+                                <div className="bg-white rounded-lg shadow p-6">
+                                    <div className="flex justify-between items-center mb-3">
+                                        <h2 className="text-lg font-semibold">历史记录</h2>
+                                        <span className="text-xs text-gray-500">{history.length} 条</span>
+                                    </div>
+                                    {history.length === 0 ? (
+                                        <p className="text-sm text-gray-400 text-center py-4">暂无记录</p>
+                                    ) : (
+                                        <ul className="space-y-2 max-h-96 overflow-y-auto">
+                                            {history.map(item => (
+                                                <li key={item.id}>
+                                                    <button
+                                                        className={`w-full text-left p-3 rounded-lg border transition ${currentAnimation?.id === item.id ? 'bg-purple-50 border-purple-300' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'}`}
+                                                        onClick={() => handleSelectHistory(item.id)}
+                                                    >
+                                                        <p className="text-sm font-medium text-gray-800 truncate">{item.prompt}</p>
+                                                        <p className="text-xs text-gray-500 mt-1">{new Date(item.createdAt).toLocaleString('zh-CN')}</p>
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* 右侧：预览 + 代码 */}
+                            <div className="lg:col-span-2 space-y-6">
+                                {currentAnimation ? (
+                                    <>
+                                        {/* 预览区 */}
+                                        <div className="bg-white rounded-lg shadow p-6">
+                                            <div className="flex justify-between items-center mb-3">
+                                                <h2 className="text-lg font-semibold">动画预览</h2>
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        className="text-sm px-3 py-1 bg-gray-100 hover:bg-gray-200 rounded transition"
+                                                        onClick={() => setShowCode(!showCode)}
+                                                    >
+                                                        {showCode ? '查看预览' : '查看代码'}
+                                                    </button>
+                                                    <button
+                                                        className="text-sm px-3 py-1 bg-gray-100 hover:bg-gray-200 rounded transition"
+                                                        onClick={handleCopyCode}
+                                                    >
+                                                        复制代码
+                                                    </button>
+                                                    <button
+                                                        className="text-sm px-3 py-1 bg-gray-100 hover:bg-gray-200 rounded transition"
+                                                        onClick={handleOpenNewTab}
+                                                    >
+                                                        新窗口打开
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <p className="text-sm text-gray-600 mb-3">提示词：{currentAnimation.prompt}</p>
+
+                                            {showCode ? (
+                                                <pre className="code-block p-4 rounded-lg overflow-auto max-h-96 text-sm whitespace-pre-wrap">{currentAnimation.code}</pre>
+                                            ) : (
+                                                <iframe
+                                                    ref={previewRef}
+                                                    title="动画预览"
+                                                    sandbox="allow-scripts"
+                                                    srcDoc={currentAnimation.code}
+                                                    className="w-full h-[500px] border border-gray-300 rounded-lg bg-white"
+                                                />
+                                            )}
+                                        </div>
+                                    </>
+                                ) : (
+                                    <div className="bg-white rounded-lg shadow p-12 text-center text-gray-400">
+                                        <p className="text-lg">输入描述，点击生成开始</p>
+                                        <p className="text-sm mt-2">动画会在右侧 iframe 沙箱中预览</p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<AnimationGenerator />);
+    </script>
+</body>
+</html>
