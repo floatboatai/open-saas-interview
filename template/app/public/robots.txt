@@ -2,3 +2,12 @@ User-agent: *
 Allow: /
 Disallow: /account
 Disallow: /admin
+Disallow: /ai-studio
+Disallow: /checkout
+Disallow: /email-verification
+Disallow: /login
+Disallow: /password-reset
+Disallow: /request-password-reset
+Disallow: /signup
+
+Sitemap: http://localhost:3000/sitemap.xml
