@@ -14,3 +14,7 @@ app_diff/
 
 # Blog scripts.
 opensaas-sh/blog/scripts/
+
+# Test artifacts.
+**/test-results/
+**/playwright-report/
