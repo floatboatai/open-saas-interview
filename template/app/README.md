@@ -10,3 +10,8 @@ Built with [Wasp](https://wasp.sh), based on the [Open Saas](https://opensaas.sh
 - Run the database with `wasp start db` and leave it running.
 - Run `wasp start` and leave it running.
 - [OPTIONAL]: If this is the first time starting the app, or you've just made changes to your entities/prisma schema, also run `wasp db migrate-dev`.
+
+## Feature documentation
+
+- [Blog CMS](./docs/blog-cms.md)
+- [AI HTML animation generator](./docs/ai-html-animation.md)

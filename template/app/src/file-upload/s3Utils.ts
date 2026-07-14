@@ -8,6 +8,7 @@ import {
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
+import { unlink } from "node:fs/promises";
 import * as path from "path";
 import { env } from "wasp/server";
 import { MAX_FILE_SIZE_BYTES } from "./validation";
@@ -49,17 +50,29 @@ export const getUploadFileSignedURLFromS3 = async ({
 
 export const getDownloadFileSignedURLFromS3 = async ({
   s3Key,
+  expiresIn = 3600,
 }: {
   s3Key: string;
+  expiresIn?: number;
 }) => {
+  if (isLocalAnimationKey(s3Key)) {
+    return getLocalAnimationUrl(s3Key);
+  }
   const command = new GetObjectCommand({
     Bucket: env.AWS_S3_FILES_BUCKET,
     Key: s3Key,
   });
-  return await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+  return await getSignedUrl(s3Client, command, { expiresIn });
 };
 
 export const deleteFileFromS3 = async ({ s3Key }: { s3Key: string }) => {
+  if (isLocalAnimationKey(s3Key)) {
+    const localPath = getLocalAnimationPath(s3Key);
+    await unlink(localPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    return;
+  }
   const command = new DeleteObjectCommand({
     Bucket: env.AWS_S3_FILES_BUCKET,
     Key: s3Key,
@@ -86,4 +99,34 @@ export const checkFileExistsInS3 = async ({ s3Key }: { s3Key: string }) => {
 function getS3Key(fileName: string, userId: string) {
   const ext = path.extname(fileName).slice(1);
   return `${userId}/${randomUUID()}.${ext}`;
+}
+
+function isLocalAnimationKey(s3Key: string) {
+  return s3Key.startsWith("local/animations/");
+}
+
+function getLocalAnimationPath(s3Key: string) {
+  if (!env.ANIMATION_LOCAL_STORAGE_DIR) {
+    throw new Error(
+      "ANIMATION_LOCAL_STORAGE_DIR is required for local storage",
+    );
+  }
+  const relativePath = s3Key.slice("local/".length);
+  const resolved = path.resolve(env.ANIMATION_LOCAL_STORAGE_DIR, relativePath);
+  const root = path.resolve(env.ANIMATION_LOCAL_STORAGE_DIR);
+  if (!resolved.startsWith(`${root}${path.sep}`)) {
+    throw new Error("Invalid local animation storage key");
+  }
+  return resolved;
+}
+
+function getLocalAnimationUrl(s3Key: string) {
+  const relativePath = s3Key.slice("local/".length);
+  return new URL(
+    relativePath
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/"),
+    `${env.ANIMATION_LOCAL_STORAGE_PUBLIC_URL}/`,
+  ).toString();
 }

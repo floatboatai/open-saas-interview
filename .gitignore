@@ -6,5 +6,12 @@ node_modules/
 
 # We want to keep the template clean from the usual build artifacts.
 # We also don't want to ship these ignore rules to the users.
-template/app/migrations
+template/app/migrations/*
+!template/app/migrations/20260713151355_add_blog_cms/
+!template/app/migrations/20260713151355_add_blog_cms/migration.sql
+!template/app/migrations/20260714163000_add_ai_animations/
+!template/app/migrations/20260714163000_add_ai_animations/migration.sql
 template/app/package-lock.json
+
+# Local AI animation render outputs. Production artifacts live in private object storage.
+template/app/public/generated-animations/
