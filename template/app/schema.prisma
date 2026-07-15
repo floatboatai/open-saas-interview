@@ -26,6 +26,9 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+
+  // Optional link to a blog author profile (a login account may also be an author).
+  authorProfile             Author?
 }
 
 model GptResponse {
@@ -108,4 +111,70 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Blog CMS
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Author {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  name                      String
+  slug                      String          @unique
+  bio                       String?
+  avatarUrl                 String?
+
+  // An author profile is deliberately decoupled from a login account, but can
+  // optionally be linked to one (one User <-> at most one Author).
+  user                      User?           @relation(fields: [userId], references: [id])
+  userId                    String?         @unique
+
+  posts                     Post[]
+}
+
+model Tag {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  name                      String          @unique
+  slug                      String          @unique
+
+  posts                     Post[]
+}
+
+model Post {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  title                     String
+  slug                      String          @unique
+  excerpt                   String?
+  content                   String
+  coverImageUrl             String?
+
+  status                    PostStatus      @default(DRAFT)
+  publishedAt               DateTime?
+
+  // SEO metadata (kept on the model so an SEO pipeline can consume it later).
+  metaTitle                 String?
+  metaDescription           String?
+  canonicalUrl              String?
+
+  author                    Author          @relation(fields: [authorId], references: [id])
+  authorId                  String
+
+  tags                      Tag[]
+
+  // Speeds up the public "list published posts, newest first" query.
+  @@index([status, publishedAt])
 }
