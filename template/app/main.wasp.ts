@@ -5,10 +5,12 @@ import { NotFoundPage } from "./src/client/components/NotFoundPage" with { type:
 import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
+import { seedBlogContent } from "./src/blog-cms/seeds" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
+import { blogCmsSpec } from "./src/blog-cms/blog-cms.wasp";
 import { head } from "./src/client/head.wasp";
 import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
 import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
@@ -27,6 +29,8 @@ export default app({
     seeds: [
       // Populates the database with a bunch of fake users to work with during development.
       seedMockUsers,
+      // Populates the blog CMS with a sample author, tags, and posts (all statuses).
+      seedBlogContent,
     ],
   },
   client: {
@@ -48,5 +52,6 @@ export default app({
     fileUploadSpec,
     analyticsSpec,
     adminSpec,
+    blogCmsSpec,
   ],
 });
