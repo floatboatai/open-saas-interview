@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Author, Post, Tag } from "wasp/entities";
 import { HttpError, prisma } from "wasp/server";
 import type {
+  AnalyzePostSeo,
   ChangePostStatus,
   CreateAuthor,
   CreatePost,
@@ -18,6 +19,7 @@ import type {
 import * as z from "zod";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { isValidStatusTransition, PostStatus } from "./postStatus";
+import { analyzeSeo, type SeoReport } from "./seoChecker";
 import { generateUniquePostSlug, isValidSlug, slugify } from "./slug";
 
 const PAGE_SIZE = 10;
@@ -154,6 +156,31 @@ export const getAdminPostById: GetAdminPostById<
   }
   return post;
 };
+
+export const analyzePostSeo: AnalyzePostSeo<{ postId: string }, SeoReport> =
+  async (rawArgs, context) => {
+    ensureAdmin(context.user);
+    const { postId } = ensureArgsSchemaOrThrowHttpError(
+      z.object({ postId: z.string().min(1) }),
+      rawArgs,
+    );
+    const post = await context.entities.Post.findUnique({
+      where: { id: postId },
+      select: {
+        title: true,
+        slug: true,
+        excerpt: true,
+        content: true,
+        metaTitle: true,
+        metaDescription: true,
+        canonicalUrl: true,
+      },
+    });
+    if (!post) {
+      throw new HttpError(404, "Post not found.");
+    }
+    return analyzeSeo(post);
+  };
 
 // ─── public queries ──────────────────────────────────────────────────────────
 

@@ -3,6 +3,7 @@ import { action, page, query, route, type Spec } from "@wasp.sh/spec";
 import { AdminPostEditorPage } from "./AdminPostEditorPage" with { type: "ref" };
 import { AdminPostsPage } from "./AdminPostsPage" with { type: "ref" };
 import {
+  analyzePostSeo,
   changePostStatus,
   createAuthor,
   createPost,
@@ -38,6 +39,7 @@ export const blogCmsSpec: Spec = [
   // ─── Admin queries ─────────────────────────────────────────────────────────
   query(getAdminPosts, { entities: ["Post"] }),
   query(getAdminPostById, { entities: ["Post"] }),
+  query(analyzePostSeo, { entities: ["Post"] }),
   query(getAllAuthors, { entities: ["Author"] }),
   query(getAllTags, { entities: ["Tag"] }),
 

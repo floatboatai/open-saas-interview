@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { type AuthUser } from "wasp/auth";
 import { routes } from "wasp/client/router";
@@ -19,6 +19,8 @@ import { Input } from "../client/components/ui/input";
 import { Label } from "../client/components/ui/label";
 import { Textarea } from "../client/components/ui/textarea";
 import { useToast } from "../client/hooks/use-toast";
+import { analyzeSeo } from "./seoChecker";
+import { SeoReportPanel } from "./SeoReportPanel";
 
 interface FormState {
   title: string;
@@ -82,6 +84,22 @@ export function AdminPostEditorPage({ user }: { user: AuthUser }) {
       });
     }
   }, [existingPost]);
+
+  // Live SEO analysis of the current form, using the same rule engine the
+  // server uses. Recomputed on every edit (cheap, pure function).
+  const seoReport = useMemo(
+    () =>
+      analyzeSeo({
+        title: form.title,
+        slug: form.slug,
+        excerpt: form.excerpt,
+        content: form.content,
+        metaTitle: form.metaTitle,
+        metaDescription: form.metaDescription,
+        canonicalUrl: form.canonicalUrl,
+      }),
+    [form],
+  );
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -286,6 +304,8 @@ export function AdminPostEditorPage({ user }: { user: AuthUser }) {
             </Field>
           </div>
         </fieldset>
+
+        <SeoReportPanel report={seoReport} />
 
         <div className="flex gap-3">
           <Button type="submit" disabled={isSaving}>
