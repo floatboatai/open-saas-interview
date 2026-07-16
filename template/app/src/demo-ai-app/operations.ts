@@ -14,6 +14,8 @@ import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
+import { isRateLimited } from "./rateLimiter";
+import { buildCallLogData, type CallLogInput } from "./callLogger";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
@@ -35,6 +37,41 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
+  // ── Rate limiting ────────────────────────────────────────────
+  const subscribed = isUserSubscribed(context.user);
+  if (isRateLimited(context.user.id, subscribed)) {
+    // Log the rate-limited attempt
+    const logData = buildCallLogData({
+      userId: context.user.id,
+      model: "gpt-3.5-turbo",
+      status: "rate_limited",
+      ip: (rawArgs as any)?.ip,
+    });
+    await prisma.aICallLog.create({ data: logData });
+
+    const retryAfterSec = 60;
+    throw new HttpError(
+      429,
+      `Rate limit exceeded. Retry after ${retryAfterSec} seconds.`,
+    );
+  }
+
+  // ── Quota check (non-subscribed users) ───────────────────────
+  if (!subscribed && context.user.credits <= 0) {
+    const logData = buildCallLogData({
+      userId: context.user.id,
+      model: "gpt-3.5-turbo",
+      status: "quota_exhausted",
+      ip: (rawArgs as any)?.ip,
+    });
+    await prisma.aICallLog.create({ data: logData });
+
+    throw new HttpError(
+      402,
+      "User has no subscription and is out of credits",
+    );
+  }
+
   const { hours } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
@@ -47,34 +84,43 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
+  const startTime = Date.now();
+  let completion: Awaited<ReturnType<typeof openAi.chat.completions.create>> | null = null;
 
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
+  try {
+    console.log("Calling open AI api");
+    const result = await generateScheduleWithGpt(tasks, hours);
+    if (result === null) {
+      // Log the failed attempt
+      await prisma.aICallLog.create({
+        data: buildCallLogData({
+          userId: context.user.id,
+          model: "gpt-3.5-turbo",
+          status: "error",
+          duration: Date.now() - startTime,
+          ip: (rawArgs as any)?.ip,
+          errorMessage: "OpenAI returned null response",
+        }),
+      });
+      throw new HttpError(
+        500,
+        "Encountered a problem in communication with OpenAI",
+      );
+    }
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
+    const generatedSchedule = result.schedule;
+    completion = result.completion;
 
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
+    const createResponse = context.entities.GptResponse.create({
+      data: {
+        user: { connect: { id: context.user.id } },
+        content: JSON.stringify(generatedSchedule),
+      },
+    });
+
+    const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
+
+    if (!subscribed) {
       const decrementCredit = context.entities.User.update({
         where: { id: context.user.id },
         data: {
@@ -84,18 +130,45 @@ export const generateGptResponse: GenerateGptResponse<
         },
       });
       transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
     }
+
+    // Log the successful call (inside transaction for atomicity)
+    const callLog = buildCallLogData({
+      userId: context.user.id,
+      model: "gpt-3.5-turbo",
+      status: "success",
+      duration: Date.now() - startTime,
+      ip: (rawArgs as any)?.ip,
+      openAiResponse: completion,
+    });
+    transactions.push(
+      context.entities.aICallLog.create({ data: callLog }) as any,
+    );
+
+    console.log("Decrementing credits and saving response");
+    await prisma.$transaction(transactions);
+
+    return generatedSchedule;
+  } catch (error) {
+    // Log unhandled errors (not HttpError — those are intentional)
+    if (error instanceof HttpError) throw error;
+
+    await prisma.aICallLog.create({
+      data: buildCallLogData({
+        userId: context.user.id,
+        model: "gpt-3.5-turbo",
+        status: "error",
+        duration: Date.now() - startTime,
+        ip: (rawArgs as any)?.ip,
+        errorMessage: error instanceof Error ? error.message : "Unknown error",
+      }),
+    });
+
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
   }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
-  return generatedSchedule;
 };
 
 function isUserSubscribed(user: User) {
@@ -243,7 +316,7 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<{ schedule: GeneratedSchedule; completion: Awaited<ReturnType<typeof openAi.chat.completions.create>> } | null> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
@@ -287,7 +360,10 @@ async function generateScheduleWithGpt(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  if (gptResponse === undefined) return null;
+
+  return {
+    schedule: generatedScheduleSchema.parse(JSON.parse(gptResponse)),
+    completion,
+  };
 }

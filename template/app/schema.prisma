@@ -23,6 +23,7 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  aiCallLogs                AICallLog[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
@@ -108,4 +109,20 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AICallLog {
+  id                Int      @id @default(autoincrement())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  model             String
+  status            String                    // success | rate_limited | quota_exhausted | error
+  promptTokens      Int?
+  completionTokens  Int?
+  cost              Float?
+  duration          Int?
+  ip                String?
+  idempotencyKey    String?  @unique
+  errorMessage      String?
+  createdAt         DateTime @default(now())
 }
