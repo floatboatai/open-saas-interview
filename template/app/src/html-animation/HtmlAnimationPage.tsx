@@ -1,4 +1,4 @@
-import { api } from "wasp/client/api";
+import { api, handleApiError } from "wasp/client/api";
 import {
   createExportJob,
   deleteAnimationRecord,
@@ -106,10 +106,9 @@ export function HtmlAnimationPage() {
     { animationRecordId: selectedRecord?.id ?? "" },
     {
       enabled: Boolean(selectedRecord?.id),
-      refetchInterval: (query: {
-        state: { data: ExportJob[] | undefined };
-      }) => {
-        const jobs = query.state.data ?? [];
+      // React Query v4：回调签名是 (data, query)，不是 v5 的 (query)
+      refetchInterval: (data: ExportJob[] | undefined) => {
+        const jobs = data ?? [];
         return jobs.some((j) => isActiveExportJobStatus(j.status))
           ? 2500
           : false;
@@ -231,15 +230,20 @@ export function HtmlAnimationPage() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${selectedRecord?.title ?? "animation"}.${job.format}`;
+      // 避免中文标题导致部分浏览器下载异常，用安全文件名
+      anchor.download = `animation-export-${job.id.slice(0, 8)}.${job.format}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
+      const normalized = handleApiError(err);
       toast({
         title: "下载失败",
-        description: err instanceof Error ? err.message : "出错了，请稍后重试",
+        description:
+          normalized instanceof Error
+            ? normalized.message
+            : "出错了，请稍后重试",
         variant: "destructive",
       });
     } finally {
@@ -458,6 +462,24 @@ export function HtmlAnimationPage() {
                       <h3 className="text-foreground text-sm font-semibold">
                         该记录的导出任务
                       </h3>
+                      {exportJobs.some((j) => isActiveExportJobStatus(j.status)) ? (
+                        <div
+                          className="border-primary/30 bg-primary/10 text-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+                          data-testid="export-in-progress-banner"
+                        >
+                          <Loader2 className="text-primary h-4 w-4 shrink-0 animate-spin" />
+                          <span>
+                            正在导出视频，请稍候（约{" "}
+                            {Math.max(
+                              ...exportJobs
+                                .filter((j) => isActiveExportJobStatus(j.status))
+                                .map((j) => j.durationSeconds),
+                              5,
+                            )}{" "}
+                            秒录制 + 封装）…
+                          </span>
+                        </div>
+                      ) : null}
                       {isExportJobsLoading ? (
                         <p className="text-muted-foreground text-sm">
                           加载导出任务…
@@ -552,23 +574,41 @@ function ExportJobListItem({
     [job.createdAt],
   );
 
-  const statusLabel = exportStatusLabel(job.status);
   const canDelete = job.status === "succeeded" || job.status === "failed";
   const busy = downloading || retrying || deleting;
+  const isActive = isActiveExportJobStatus(job.status);
 
   return (
     <li
-      className="border-border flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between",
+        isActive
+          ? "border-primary/50 bg-primary/5 ring-primary/20 shadow-sm ring-1"
+          : "border-border",
+        job.status === "failed" && "border-destructive/40 bg-destructive/5",
+        job.status === "succeeded" && "border-emerald-500/30 bg-emerald-500/5",
+      )}
       data-testid={`export-job-${job.id}`}
     >
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 space-y-1.5">
         <div className="text-foreground text-sm font-medium">
           {job.format.toUpperCase()} · {job.durationSeconds}s · {job.width}×
           {job.height}
         </div>
-        <div className="text-muted-foreground text-xs tabular-nums">
-          {statusLabel} · {createdAtLabel}
+        <div className="flex flex-wrap items-center gap-2">
+          <ExportStatusBadge status={job.status} />
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {createdAtLabel}
+          </span>
         </div>
+        {isActive ? (
+          <p className="text-primary flex items-center gap-1.5 text-xs font-medium">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {job.status === "queued"
+              ? "已排队，等待开始录制…"
+              : "正在录制并封装视频，请勿关闭页面…"}
+          </p>
+        ) : null}
         {job.status === "failed" && job.errorMessage ? (
           <p
             className="text-destructive text-xs"
@@ -633,6 +673,29 @@ function ExportJobListItem({
         ) : null}
       </div>
     </li>
+  );
+}
+
+function ExportStatusBadge({ status }: { status: string }) {
+  const label = exportStatusLabel(status);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold tracking-wide",
+        status === "queued" && "bg-amber-500/15 text-amber-800 dark:text-amber-200",
+        status === "processing" &&
+          "bg-primary/15 text-primary",
+        status === "succeeded" &&
+          "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
+        status === "failed" && "bg-destructive/15 text-destructive",
+      )}
+      data-testid={`export-status-${status}`}
+    >
+      {status === "processing" ? (
+        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+      ) : null}
+      {label}
+    </span>
   );
 }
 

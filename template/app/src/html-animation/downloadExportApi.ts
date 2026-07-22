@@ -51,20 +51,28 @@ export const downloadExportJobVideo: DownloadExportJobVideo = async (
   const contentType =
     job.format === "webm" ? "video/webm" : "video/mp4";
 
+  // 前端 :3000、API :3001；覆盖 Helmet 默认 same-origin，否则 ky.blob() 读不到响应
+  response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   response.setHeader("Content-Type", contentType);
   response.setHeader(
     "Content-Disposition",
     `attachment; filename="${filename}"`,
   );
 
-  const stream = createReadStream(resolvedPath);
-  stream.on("error", (err) => {
-    console.error("downloadExportJobVideo stream error:", err);
-    if (!response.headersSent) {
-      response.status(500).end("读取文件失败");
-    } else {
-      response.destroy(err);
-    }
+  // 等流结束再返回，避免 Express 提前结束请求
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(resolvedPath);
+    stream.on("error", (err) => {
+      console.error("downloadExportJobVideo stream error:", err);
+      if (!response.headersSent) {
+        response.status(500).end("读取文件失败");
+      } else {
+        response.destroy(err);
+      }
+      reject(err);
+    });
+    response.on("finish", () => resolve());
+    response.on("close", () => resolve());
+    stream.pipe(response);
   });
-  stream.pipe(response);
 };
