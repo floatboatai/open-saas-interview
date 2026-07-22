@@ -16,6 +16,10 @@ import {
   generateAnimationModelResultSchema,
   getHtmlAnimationConstraintViolation,
 } from "./animation";
+import {
+  deleteExportVideoFile,
+  getExportJobOutputPath,
+} from "./exportStorage";
 
 const openAi = createOpenAiClient();
 
@@ -117,6 +121,7 @@ type DeleteAnimationRecordInput = z.infer<
 
 /**
  * 删除当前用户拥有的一条动画记录。
+ * 先尽力清理关联导出任务的本地视频文件，再删记录（DB 级联删导出任务行）。
  */
 export const deleteAnimationRecord: DeleteAnimationRecord<
   DeleteAnimationRecordInput,
@@ -137,6 +142,18 @@ export const deleteAnimationRecord: DeleteAnimationRecord<
 
   if (!existing) {
     throw new HttpError(404, "动画记录不存在或无权删除");
+  }
+
+  const exportJobs = await context.entities.ExportJob.findMany({
+    where: { animationRecordId: id, userId: context.user.id },
+    select: { id: true, userId: true, format: true, filePath: true },
+  });
+
+  for (const job of exportJobs) {
+    const filePath =
+      job.filePath ??
+      getExportJobOutputPath(job.userId, job.id, job.format);
+    await deleteExportVideoFile(filePath);
   }
 
   return context.entities.AnimationRecord.delete({

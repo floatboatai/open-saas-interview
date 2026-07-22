@@ -4,7 +4,9 @@ import { downloadExportJobVideo } from "./downloadExportApi" with { type: "ref" 
 import { processAnimationExportJob } from "./exportJobWorker" with { type: "ref" };
 import {
   createExportJob,
+  deleteExportJob,
   getExportJobsForAnimation,
+  retryExportJob,
 } from "./exportOperations" with { type: "ref" };
 import { HtmlAnimationPage } from "./HtmlAnimationPage" with { type: "ref" };
 import {
@@ -21,10 +23,16 @@ export const htmlAnimationSpec: Spec = [
   ),
   action(generateAnimation, { entities: ["User", "AnimationRecord"] }),
   query(getAnimationRecords, { entities: ["AnimationRecord"] }),
-  action(deleteAnimationRecord, { entities: ["AnimationRecord"] }),
+  action(deleteAnimationRecord, {
+    entities: ["AnimationRecord", "ExportJob"],
+  }),
   action(createExportJob, {
     entities: ["User", "AnimationRecord", "ExportJob"],
   }),
+  action(retryExportJob, {
+    entities: ["User", "AnimationRecord", "ExportJob"],
+  }),
+  action(deleteExportJob, { entities: ["ExportJob"] }),
   query(getExportJobsForAnimation, {
     entities: ["AnimationRecord", "ExportJob"],
   }),

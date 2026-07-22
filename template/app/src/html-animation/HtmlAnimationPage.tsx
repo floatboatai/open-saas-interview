@@ -2,14 +2,16 @@ import { api } from "wasp/client/api";
 import {
   createExportJob,
   deleteAnimationRecord,
+  deleteExportJob,
   generateAnimation,
   getAnimationRecords,
   getExportJobsForAnimation,
+  retryExportJob,
   useQuery,
 } from "wasp/client/operations";
 import type { AnimationRecord, ExportJob } from "wasp/entities";
 import { Link, routes } from "wasp/client/router";
-import { ArrowRight, Download, Loader2, Trash2 } from "lucide-react";
+import { ArrowRight, Download, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -62,6 +64,10 @@ export function HtmlAnimationPage() {
   );
   const [isCreatingExport, setIsCreatingExport] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [deletingExportId, setDeletingExportId] = useState<string | null>(
+    null,
+  );
 
   const {
     data: records = [],
@@ -238,6 +244,40 @@ export function HtmlAnimationPage() {
       });
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const handleRetryExport = async (job: ExportJob) => {
+    try {
+      setRetryingId(job.id);
+      await retryExportJob({ exportJobId: job.id });
+      await refetchExportJobs();
+      toast({ title: "已重新排队导出" });
+    } catch (err) {
+      toast({
+        title: "重试失败",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
+        variant: "destructive",
+      });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleDeleteExport = async (job: ExportJob) => {
+    try {
+      setDeletingExportId(job.id);
+      await deleteExportJob({ exportJobId: job.id });
+      await refetchExportJobs();
+      toast({ title: "已删除导出任务" });
+    } catch (err) {
+      toast({
+        title: "删除导出任务失败",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingExportId(null);
     }
   };
 
@@ -433,7 +473,11 @@ export function HtmlAnimationPage() {
                               key={job.id}
                               job={job}
                               downloading={downloadingId === job.id}
+                              retrying={retryingId === job.id}
+                              deleting={deletingExportId === job.id}
                               onDownload={() => handleDownload(job)}
+                              onRetry={() => handleRetryExport(job)}
+                              onDelete={() => handleDeleteExport(job)}
                             />
                           ))}
                         </ul>
@@ -485,11 +529,19 @@ export function HtmlAnimationPage() {
 function ExportJobListItem({
   job,
   downloading,
+  retrying,
+  deleting,
   onDownload,
+  onRetry,
+  onDelete,
 }: {
   job: ExportJob;
   downloading: boolean;
+  retrying: boolean;
+  deleting: boolean;
   onDownload: () => void;
+  onRetry: () => void;
+  onDelete: () => void;
 }) {
   const createdAtLabel = useMemo(
     () =>
@@ -501,6 +553,8 @@ function ExportJobListItem({
   );
 
   const statusLabel = exportStatusLabel(job.status);
+  const canDelete = job.status === "succeeded" || job.status === "failed";
+  const busy = downloading || retrying || deleting;
 
   return (
     <li
@@ -524,23 +578,60 @@ function ExportJobListItem({
           </p>
         ) : null}
       </div>
-      {job.status === "succeeded" ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          data-testid={`download-export-${job.id}`}
-          disabled={downloading}
-          onClick={onDownload}
-        >
-          {downloading ? (
-            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-          ) : (
-            <Download className="mr-1 h-4 w-4" />
-          )}
-          下载
-        </Button>
-      ) : null}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {job.status === "succeeded" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid={`download-export-${job.id}`}
+            disabled={busy}
+            onClick={onDownload}
+          >
+            {downloading ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="mr-1 h-4 w-4" />
+            )}
+            下载
+          </Button>
+        ) : null}
+        {job.status === "failed" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid={`retry-export-${job.id}`}
+            disabled={busy}
+            onClick={onRetry}
+          >
+            {retrying ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : (
+              <RotateCcw className="mr-1 h-4 w-4" />
+            )}
+            重试
+          </Button>
+        ) : null}
+        {canDelete ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:text-destructive/80"
+            data-testid={`delete-export-${job.id}`}
+            disabled={busy}
+            onClick={onDelete}
+            title="删除导出任务"
+          >
+            {deleting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Trash2 className="h-4 w-4" />
+            )}
+          </Button>
+        ) : null}
+      </div>
     </li>
   );
 }

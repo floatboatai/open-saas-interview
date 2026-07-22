@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 /**
@@ -29,4 +29,35 @@ export function getExportJobOutputPath(
  */
 export async function ensureDir(dirPath: string): Promise<void> {
   await mkdir(dirPath, { recursive: true });
+}
+
+/**
+ * 尽力删除导出视频文件；文件不存在时忽略。
+ * 仅删除位于导出根目录下的路径，防止误删。
+ */
+export async function deleteExportVideoFile(
+  filePath: string | null | undefined,
+): Promise<void> {
+  if (!filePath) {
+    return;
+  }
+
+  const resolvedPath = path.resolve(filePath);
+  const exportRoot = getVideoExportRootDir();
+  if (
+    resolvedPath !== exportRoot &&
+    !resolvedPath.startsWith(exportRoot + path.sep)
+  ) {
+    console.warn(
+      "deleteExportVideoFile: refuse to delete outside export root:",
+      resolvedPath,
+    );
+    return;
+  }
+
+  try {
+    await unlink(resolvedPath);
+  } catch {
+    // 文件可能尚未写出或已被清理
+  }
 }
