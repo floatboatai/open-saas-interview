@@ -289,198 +289,233 @@ export function HtmlAnimationPage() {
     }
   };
 
+  const hasActiveExport = exportJobs.some((j) =>
+    isActiveExportJobStatus(j.status),
+  );
+
   return (
-    <div className="py-8 lg:py-12">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <header className="mb-8 max-w-2xl">
-          <h1 className="text-foreground text-3xl font-bold tracking-tight sm:text-4xl">
-            <span className="text-primary">HTML</span> 动画
-          </h1>
-          <p className="text-muted-foreground mt-3 text-base leading-7">
-            用动画 Prompt 生成自包含的 CSS HTML 动画，立即沙箱预览并保存为动画记录；选中记录后可导出为视频。
-          </p>
+    <div className="py-6 lg:py-10">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <header className="mb-6 flex flex-col gap-1 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+          <div className="max-w-2xl">
+            <h1 className="text-foreground text-3xl font-bold tracking-tight sm:text-4xl">
+              <span className="text-primary">HTML</span> 动画
+            </h1>
+            <p className="text-muted-foreground mt-2 text-sm leading-6 sm:text-base sm:leading-7">
+              生成 CSS 动画、沙箱预览，并可导出为视频（不扣 credit）。
+            </p>
+          </div>
         </header>
 
-        <section className="mb-8">
+        {/* 生成区：更紧凑，降低首屏占用 */}
+        <section className="mb-6">
           <Card>
-            <CardContent className="space-y-4 p-5 sm:p-6">
-              <div className="space-y-2">
-                <Label htmlFor="animation-prompt">动画 Prompt</Label>
+            <CardContent className="p-4 sm:p-5">
+              <div className="space-y-3">
+                <div className="flex items-end justify-between gap-3">
+                  <Label htmlFor="animation-prompt">动画 Prompt</Label>
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    {prompt.length}/4000
+                  </span>
+                </div>
                 <Textarea
                   id="animation-prompt"
                   data-testid="animation-prompt-input"
                   placeholder="例如：一只橙色小猫从屏幕左侧弹跳到右侧，背景是浅色渐变…"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  rows={6}
+                  rows={3}
                   maxLength={4000}
-                  className="min-h-32 resize-y text-[15px] leading-relaxed"
+                  className="min-h-20 resize-y text-[15px] leading-relaxed"
                 />
-                <p className="text-muted-foreground text-xs">
-                  最多 4000 字（{prompt.length}/4000）
-                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    data-testid="generate-animation-button"
+                    disabled={isGenerating || !prompt.trim()}
+                    onClick={handleGenerate}
+                  >
+                    {isGenerating ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        生成中…
+                      </>
+                    ) : (
+                      "生成动画"
+                    )}
+                  </Button>
+                </div>
               </div>
-              <Button
-                type="button"
-                data-testid="generate-animation-button"
-                disabled={isGenerating || !prompt.trim()}
-                onClick={handleGenerate}
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    生成中…
-                  </>
-                ) : (
-                  "生成动画"
-                )}
-              </Button>
             </CardContent>
           </Card>
         </section>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <section className="min-w-0 space-y-4">
+        {/* 工作区：预览 + 导出 | 记录侧栏 */}
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17.5rem]">
+          <div className="min-w-0 space-y-5">
             {selectedRecord ? (
               <>
-                <Card data-testid="animation-preview-section">
-                  <CardHeader className="border-b py-3">
+                <Card
+                  data-testid="animation-preview-section"
+                  className="overflow-hidden"
+                >
+                  <CardHeader className="space-y-1 border-b px-4 py-3 sm:px-5">
                     <CardTitle
-                      className="text-base"
+                      className="truncate text-base"
                       data-testid="animation-preview-title"
                     >
                       {selectedRecord.title}
                     </CardTitle>
                     <p
-                      className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words"
+                      className="text-muted-foreground line-clamp-2 text-sm break-words"
                       data-testid="animation-preview-prompt"
+                      title={selectedRecord.prompt}
                     >
-                      动画 Prompt：{selectedRecord.prompt}
+                      {selectedRecord.prompt}
                     </p>
                   </CardHeader>
-                  <CardContent className="p-0">
+                  <CardContent className="bg-muted/20 p-0">
                     <iframe
                       title={selectedRecord.title}
                       data-testid="animation-preview"
                       srcDoc={previewSrcDoc}
                       sandbox=""
-                      className="bg-background h-[420px] w-full border-0"
+                      className="bg-background h-[min(52vh,480px)] min-h-[320px] w-full border-0"
                     />
                   </CardContent>
                 </Card>
 
                 <Card data-testid="video-export-section">
-                  <CardHeader className="border-b py-3">
-                    <CardTitle className="text-base">导出视频</CardTitle>
-                    <p className="text-muted-foreground mt-1 text-sm">
-                      选择格式与录制参数后导出；不扣除 AI
-                      credit。帧率固定 30fps。
-                    </p>
-                  </CardHeader>
-                  <CardContent className="space-y-4 p-5">
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div className="space-y-2">
-                        <Label>导出格式</Label>
-                        <Select
-                          value={exportFormat}
-                          onValueChange={(v) =>
-                            setExportFormat(v as ExportFormat)
-                          }
-                        >
-                          <SelectTrigger data-testid="export-format-select">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {EXPORT_FORMATS.map((fmt) => (
-                              <SelectItem key={fmt} value={fmt}>
-                                {fmt.toUpperCase()}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                  <CardHeader className="border-b px-4 py-3 sm:px-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <CardTitle className="text-base">导出视频</CardTitle>
+                        <p className="text-muted-foreground mt-0.5 text-xs sm:text-sm">
+                          针对当前预览记录 · 30fps · 不扣 credit
+                        </p>
                       </div>
-                      <div className="space-y-2">
-                        <Label>时长</Label>
-                        <Select
-                          value={String(exportDuration)}
-                          onValueChange={(v) =>
-                            setExportDuration(
-                              Number(v) as ExportDurationSeconds,
-                            )
-                          }
-                        >
-                          <SelectTrigger data-testid="export-duration-select">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {EXPORT_DURATIONS.map((sec) => (
-                              <SelectItem key={sec} value={String(sec)}>
-                                {sec} 秒
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>分辨率</Label>
-                        <Select
-                          value={exportResolutionKey}
-                          onValueChange={setExportResolutionKey}
-                        >
-                          <SelectTrigger data-testid="export-resolution-select">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {EXPORT_RESOLUTIONS.map((r) => (
-                              <SelectItem
-                                key={resolutionKey(r.width, r.height)}
-                                value={resolutionKey(r.width, r.height)}
-                              >
-                                {r.label}（{r.width}×{r.height}）
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
+                      {hasActiveExport ? (
+                        <span className="bg-primary/10 text-primary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          导出进行中
+                        </span>
+                      ) : null}
                     </div>
-                    <Button
-                      type="button"
-                      data-testid="create-export-job-button"
-                      disabled={isCreatingExport}
-                      onClick={handleCreateExport}
-                    >
-                      {isCreatingExport ? (
-                        <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          提交中…
-                        </>
-                      ) : (
-                        "导出视频"
-                      )}
-                    </Button>
+                  </CardHeader>
+                  <CardContent className="space-y-4 p-4 sm:p-5">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+                      <div className="grid flex-1 gap-3 sm:grid-cols-3">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">格式</Label>
+                          <Select
+                            value={exportFormat}
+                            onValueChange={(v) =>
+                              setExportFormat(v as ExportFormat)
+                            }
+                          >
+                            <SelectTrigger data-testid="export-format-select">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {EXPORT_FORMATS.map((fmt) => (
+                                <SelectItem key={fmt} value={fmt}>
+                                  {fmt.toUpperCase()}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">时长</Label>
+                          <Select
+                            value={String(exportDuration)}
+                            onValueChange={(v) =>
+                              setExportDuration(
+                                Number(v) as ExportDurationSeconds,
+                              )
+                            }
+                          >
+                            <SelectTrigger data-testid="export-duration-select">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {EXPORT_DURATIONS.map((sec) => (
+                                <SelectItem key={sec} value={String(sec)}>
+                                  {sec} 秒
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">分辨率</Label>
+                          <Select
+                            value={exportResolutionKey}
+                            onValueChange={setExportResolutionKey}
+                          >
+                            <SelectTrigger data-testid="export-resolution-select">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {EXPORT_RESOLUTIONS.map((r) => (
+                                <SelectItem
+                                  key={resolutionKey(r.width, r.height)}
+                                  value={resolutionKey(r.width, r.height)}
+                                >
+                                  {r.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        className="w-full shrink-0 lg:w-auto"
+                        data-testid="create-export-job-button"
+                        disabled={isCreatingExport}
+                        onClick={handleCreateExport}
+                      >
+                        {isCreatingExport ? (
+                          <>
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            提交中…
+                          </>
+                        ) : (
+                          "导出视频"
+                        )}
+                      </Button>
+                    </div>
 
                     <div
                       className="border-border space-y-2 border-t pt-4"
                       data-testid="export-job-list"
                     >
-                      <h3 className="text-foreground text-sm font-semibold">
-                        该记录的导出任务
-                      </h3>
-                      {exportJobs.some((j) => isActiveExportJobStatus(j.status)) ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-foreground text-sm font-semibold">
+                          导出任务
+                        </h3>
+                        <span className="text-muted-foreground text-xs tabular-nums">
+                          {exportJobs.length} 条
+                        </span>
+                      </div>
+                      {hasActiveExport ? (
                         <div
                           className="border-primary/30 bg-primary/10 text-foreground flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
                           data-testid="export-in-progress-banner"
                         >
                           <Loader2 className="text-primary h-4 w-4 shrink-0 animate-spin" />
                           <span>
-                            正在导出视频，请稍候（约{" "}
+                            正在导出，约{" "}
                             {Math.max(
                               ...exportJobs
-                                .filter((j) => isActiveExportJobStatus(j.status))
+                                .filter((j) =>
+                                  isActiveExportJobStatus(j.status),
+                                )
                                 .map((j) => j.durationSeconds),
                               5,
                             )}{" "}
-                            秒录制 + 封装）…
+                            秒录制 + 封装，请稍候…
                           </span>
                         </div>
                       ) : null}
@@ -489,11 +524,11 @@ export function HtmlAnimationPage() {
                           加载导出任务…
                         </p>
                       ) : exportJobs.length === 0 ? (
-                        <p className="text-muted-foreground text-sm">
-                          暂无导出任务
+                        <p className="text-muted-foreground rounded-md border border-dashed px-3 py-6 text-center text-sm">
+                          还没有导出任务。选好参数后点「导出视频」。
                         </p>
                       ) : (
-                        <ul className="space-y-2">
+                        <ul className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
                           {exportJobs.map((job) => (
                             <ExportJobListItem
                               key={job.id}
@@ -514,37 +549,65 @@ export function HtmlAnimationPage() {
               </>
             ) : (
               <Card>
-                <CardContent className="text-muted-foreground p-6 text-sm">
-                  {isRecordsLoading
-                    ? "加载动画记录…"
-                    : "还没有动画记录。生成一条后即可在此预览并导出视频。"}
+                <CardContent className="text-muted-foreground flex min-h-[280px] flex-col items-center justify-center gap-2 p-8 text-center text-sm">
+                  {isRecordsLoading ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      加载动画记录…
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-foreground font-medium">
+                        还没有动画记录
+                      </p>
+                      <p>在上方输入 Prompt 并生成，即可在此预览与导出。</p>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             )}
-          </section>
+          </div>
 
-          <aside className="space-y-3" data-testid="animation-record-list">
-            <h2 className="text-foreground text-sm font-semibold tracking-wide">
-              我的动画记录
-            </h2>
-            {isRecordsLoading ? (
-              <p className="text-muted-foreground text-sm">加载中…</p>
-            ) : records.length === 0 ? (
-              <p className="text-muted-foreground text-sm">暂无记录</p>
-            ) : (
-              <ul className="max-h-[32rem] space-y-2 overflow-y-auto">
-                {records.map((item) => (
-                  <AnimationRecordListItem
-                    key={item.id}
-                    record={item}
-                    selected={selectedRecord?.id === item.id}
-                    deleting={deletingId === item.id}
-                    onSelect={() => setSelectedId(item.id)}
-                    onDelete={() => handleDelete(item.id)}
-                  />
-                ))}
-              </ul>
-            )}
+          <aside
+            className="lg:sticky lg:top-20 lg:self-start"
+            data-testid="animation-record-list"
+          >
+            <Card>
+              <CardHeader className="border-b px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm font-semibold tracking-wide">
+                    我的动画记录
+                  </CardTitle>
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    {records.length}
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="p-2 sm:p-3">
+                {isRecordsLoading ? (
+                  <p className="text-muted-foreground px-1 py-4 text-center text-sm">
+                    加载中…
+                  </p>
+                ) : records.length === 0 ? (
+                  <p className="text-muted-foreground px-1 py-6 text-center text-sm">
+                    暂无记录
+                  </p>
+                ) : (
+                  <ul className="max-h-[min(70vh,36rem)] space-y-2 overflow-y-auto">
+                    {records.map((item) => (
+                      <AnimationRecordListItem
+                        key={item.id}
+                        record={item}
+                        selected={selectedRecord?.id === item.id}
+                        deleting={deletingId === item.id}
+                        onSelect={() => setSelectedId(item.id)}
+                        onDelete={() => handleDelete(item.id)}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
           </aside>
         </div>
       </div>
