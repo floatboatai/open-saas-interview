@@ -187,18 +187,15 @@ test("User can export HTML animation to video and download when succeeded", asyn
 
   await expect(page.getByTestId(`download-export-${jobId}`)).toBeVisible();
 
-  // 客户端用 blob 触发下载；断言鉴权下载 API 成功返回视频流
-  const [downloadResponse] = await Promise.all([
+  await Promise.all([
     page.waitForResponse(
       (response) =>
-        response.url().includes(`/export-jobs/${jobId}/download`) &&
+        response.url().includes("/operations/get-export-job-download-payload") &&
         response.status() === 200,
       { timeout: 60_000 },
     ),
     page.getByTestId(`download-export-${jobId}`).click(),
   ]);
-  const contentType = downloadResponse.headers()["content-type"] ?? "";
-  expect(contentType).toMatch(/video\//i);
 });
 
 test("Video export does not deduct AI credits", async () => {

@@ -5,6 +5,7 @@ import { processAnimationExportJob } from "./exportJobWorker" with { type: "ref"
 import {
   createExportJob,
   deleteExportJob,
+  getExportJobDownloadPayload,
   getExportJobsForAnimation,
   retryExportJob,
 } from "./exportOperations" with { type: "ref" };
@@ -36,6 +37,7 @@ export const htmlAnimationSpec: Spec = [
   query(getExportJobsForAnimation, {
     entities: ["AnimationRecord", "ExportJob"],
   }),
+  query(getExportJobDownloadPayload, { entities: ["ExportJob"] }),
   job(processAnimationExportJob, {
     executor: "PgBoss",
     entities: ["ExportJob", "AnimationRecord"],

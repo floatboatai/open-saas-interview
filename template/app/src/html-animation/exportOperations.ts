@@ -1,9 +1,12 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { ExportJob } from "wasp/entities";
 import { HttpError } from "wasp/server";
 import { processAnimationExportJob } from "wasp/server/jobs";
 import type {
   CreateExportJob,
   DeleteExportJob,
+  GetExportJobDownloadPayload,
   GetExportJobsForAnimation,
   RetryExportJob,
 } from "wasp/server/operations";
@@ -22,6 +25,7 @@ import {
 import {
   deleteExportVideoFile,
   getExportJobOutputPath,
+  getVideoExportRootDir,
 } from "./exportStorage";
 
 const createExportJobInputSchema = z.object({
@@ -211,6 +215,76 @@ export const deleteExportJob: DeleteExportJob<
   return context.entities.ExportJob.delete({
     where: { id: job.id },
   });
+};
+
+/** 经 Operation 下发的下载载荷（走 operations 通道，避免自定义 API 跨端口 CORS/CORP） */
+export type ExportJobDownloadPayload = {
+  filename: string;
+  contentType: string;
+  dataBase64: string;
+};
+
+const getExportJobDownloadPayloadInputSchema = z.object({
+  exportJobId: z.string().min(1),
+});
+
+type GetExportJobDownloadPayloadInput = z.infer<
+  typeof getExportJobDownloadPayloadInputSchema
+>;
+
+/**
+ * 读取成功导出任务的视频文件，以 base64 返回给前端触发本地下载。
+ */
+export const getExportJobDownloadPayload: GetExportJobDownloadPayload<
+  GetExportJobDownloadPayloadInput,
+  ExportJobDownloadPayload
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  const { exportJobId } = ensureArgsSchemaOrThrowHttpError(
+    getExportJobDownloadPayloadInputSchema,
+    rawArgs,
+  );
+
+  const job = await context.entities.ExportJob.findFirst({
+    where: { id: exportJobId, userId: context.user.id },
+  });
+  if (!job) {
+    throw new HttpError(404, "导出任务不存在或无权下载");
+  }
+  if (job.status !== "succeeded" || !job.filePath) {
+    throw new HttpError(409, "导出尚未成功，无法下载");
+  }
+
+  const resolvedPath = path.resolve(job.filePath);
+  const exportRoot = getVideoExportRootDir();
+  if (
+    resolvedPath !== exportRoot &&
+    !resolvedPath.startsWith(exportRoot + path.sep)
+  ) {
+    throw new HttpError(403, "非法文件路径");
+  }
+
+  let buffer: Buffer;
+  try {
+    buffer = await readFile(resolvedPath);
+  } catch {
+    throw new HttpError(404, "视频文件不存在，可能已被清理");
+  }
+
+  // 面试场景文件通常较小；过大则提示改用直链（避免 JSON 过大）
+  const maxBytes = 40 * 1024 * 1024;
+  if (buffer.byteLength > maxBytes) {
+    throw new HttpError(413, "视频过大，请缩短导出时长或降低分辨率后重试");
+  }
+
+  return {
+    filename: path.basename(resolvedPath),
+    contentType: job.format === "webm" ? "video/webm" : "video/mp4",
+    dataBase64: buffer.toString("base64"),
+  };
 };
 
 type ExportJobEntities = {

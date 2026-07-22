@@ -1,10 +1,10 @@
-import { api, handleApiError } from "wasp/client/api";
 import {
   createExportJob,
   deleteAnimationRecord,
   deleteExportJob,
   generateAnimation,
   getAnimationRecords,
+  getExportJobDownloadPayload,
   getExportJobsForAnimation,
   retryExportJob,
   useQuery,
@@ -224,26 +224,30 @@ export function HtmlAnimationPage() {
   const handleDownload = async (job: ExportJob) => {
     try {
       setDownloadingId(job.id);
-      const blob = await api
-        .get(`export-jobs/${job.id}/download`)
-        .blob();
+      // 走 Wasp Operation，与其它接口同通道，避免 :3000→:3001 自定义 API 的 CORS/CORP 网络错误
+      const payload = await getExportJobDownloadPayload({
+        exportJobId: job.id,
+      });
+      const binary = atob(payload.dataBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: payload.contentType });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      // 避免中文标题导致部分浏览器下载异常，用安全文件名
-      anchor.download = `animation-export-${job.id.slice(0, 8)}.${job.format}`;
+      anchor.download =
+        payload.filename ||
+        `animation-export-${job.id.slice(0, 8)}.${job.format}`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      const normalized = handleApiError(err);
       toast({
         title: "下载失败",
-        description:
-          normalized instanceof Error
-            ? normalized.message
-            : "出错了，请稍后重试",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
         variant: "destructive",
       });
     } finally {
