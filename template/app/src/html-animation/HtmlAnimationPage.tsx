@@ -1,12 +1,15 @@
+import { api } from "wasp/client/api";
 import {
+  createExportJob,
   deleteAnimationRecord,
   generateAnimation,
   getAnimationRecords,
+  getExportJobsForAnimation,
   useQuery,
 } from "wasp/client/operations";
-import type { AnimationRecord } from "wasp/entities";
+import type { AnimationRecord, ExportJob } from "wasp/entities";
 import { Link, routes } from "wasp/client/router";
-import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import { ArrowRight, Download, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -16,16 +19,49 @@ import {
   CardTitle,
 } from "../client/components/ui/card";
 import { Label } from "../client/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../client/components/ui/select";
 import { Textarea } from "../client/components/ui/textarea";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import {
+  DEFAULT_EXPORT_DURATION,
+  DEFAULT_EXPORT_FORMAT,
+  DEFAULT_EXPORT_RESOLUTION,
+  EXPORT_DURATIONS,
+  EXPORT_FORMATS,
+  EXPORT_RESOLUTIONS,
+  isActiveExportJobStatus,
+  resolutionKey,
+  type ExportDurationSeconds,
+  type ExportFormat,
+} from "./exportConstants";
 
 export function HtmlAnimationPage() {
   const [prompt, setPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(
+    DEFAULT_EXPORT_FORMAT,
+  );
+  const [exportDuration, setExportDuration] = useState<ExportDurationSeconds>(
+    DEFAULT_EXPORT_DURATION,
+  );
+  const [exportResolutionKey, setExportResolutionKey] = useState(
+    resolutionKey(
+      DEFAULT_EXPORT_RESOLUTION.width,
+      DEFAULT_EXPORT_RESOLUTION.height,
+    ),
+  );
+  const [isCreatingExport, setIsCreatingExport] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const {
     data: records = [],
@@ -54,6 +90,26 @@ export function HtmlAnimationPage() {
       setSelectedId(records[0]?.id ?? null);
     }
   }, [records, selectedId]);
+
+  const {
+    data: exportJobs = [],
+    isLoading: isExportJobsLoading,
+    refetch: refetchExportJobs,
+  } = useQuery(
+    getExportJobsForAnimation,
+    { animationRecordId: selectedRecord?.id ?? "" },
+    {
+      enabled: Boolean(selectedRecord?.id),
+      refetchInterval: (query: {
+        state: { data: ExportJob[] | undefined };
+      }) => {
+        const jobs = query.state.data ?? [];
+        return jobs.some((j) => isActiveExportJobStatus(j.status))
+          ? 2500
+          : false;
+      },
+    },
+  );
 
   const previewSrcDoc = useMemo(
     () => selectedRecord?.html ?? "",
@@ -123,6 +179,68 @@ export function HtmlAnimationPage() {
     }
   };
 
+  const handleCreateExport = async () => {
+    if (!selectedRecord) {
+      return;
+    }
+    const resolution = EXPORT_RESOLUTIONS.find(
+      (r) => resolutionKey(r.width, r.height) === exportResolutionKey,
+    );
+    if (!resolution) {
+      toast({
+        title: "分辨率无效",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setIsCreatingExport(true);
+      await createExportJob({
+        animationRecordId: selectedRecord.id,
+        format: exportFormat,
+        durationSeconds: exportDuration,
+        width: resolution.width,
+        height: resolution.height,
+      });
+      await refetchExportJobs();
+      toast({ title: "已创建导出任务" });
+    } catch (err) {
+      toast({
+        title: "创建导出失败",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
+        variant: "destructive",
+      });
+    } finally {
+      setIsCreatingExport(false);
+    }
+  };
+
+  const handleDownload = async (job: ExportJob) => {
+    try {
+      setDownloadingId(job.id);
+      const blob = await api
+        .get(`export-jobs/${job.id}/download`)
+        .blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${selectedRecord?.title ?? "animation"}.${job.format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast({
+        title: "下载失败",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
+        variant: "destructive",
+      });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   return (
     <div className="py-8 lg:py-12">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -131,7 +249,7 @@ export function HtmlAnimationPage() {
             <span className="text-primary">HTML</span> 动画
           </h1>
           <p className="text-muted-foreground mt-3 text-base leading-7">
-            用动画 Prompt 生成自包含的 CSS HTML 动画，立即沙箱预览并保存为动画记录。
+            用动画 Prompt 生成自包含的 CSS HTML 动画，立即沙箱预览并保存为动画记录；选中记录后可导出为视频。
           </p>
         </header>
 
@@ -176,37 +294,160 @@ export function HtmlAnimationPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <section className="min-w-0 space-y-4">
             {selectedRecord ? (
-              <Card data-testid="animation-preview-section">
-                <CardHeader className="border-b py-3">
-                  <CardTitle
-                    className="text-base"
-                    data-testid="animation-preview-title"
-                  >
-                    {selectedRecord.title}
-                  </CardTitle>
-                  <p
-                    className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words"
-                    data-testid="animation-preview-prompt"
-                  >
-                    动画 Prompt：{selectedRecord.prompt}
-                  </p>
-                </CardHeader>
-                <CardContent className="p-0">
-                  <iframe
-                    title={selectedRecord.title}
-                    data-testid="animation-preview"
-                    srcDoc={previewSrcDoc}
-                    sandbox=""
-                    className="bg-background h-[420px] w-full border-0"
-                  />
-                </CardContent>
-              </Card>
+              <>
+                <Card data-testid="animation-preview-section">
+                  <CardHeader className="border-b py-3">
+                    <CardTitle
+                      className="text-base"
+                      data-testid="animation-preview-title"
+                    >
+                      {selectedRecord.title}
+                    </CardTitle>
+                    <p
+                      className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words"
+                      data-testid="animation-preview-prompt"
+                    >
+                      动画 Prompt：{selectedRecord.prompt}
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <iframe
+                      title={selectedRecord.title}
+                      data-testid="animation-preview"
+                      srcDoc={previewSrcDoc}
+                      sandbox=""
+                      className="bg-background h-[420px] w-full border-0"
+                    />
+                  </CardContent>
+                </Card>
+
+                <Card data-testid="video-export-section">
+                  <CardHeader className="border-b py-3">
+                    <CardTitle className="text-base">导出视频</CardTitle>
+                    <p className="text-muted-foreground mt-1 text-sm">
+                      选择格式与录制参数后导出；不扣除 AI
+                      credit。帧率固定 30fps。
+                    </p>
+                  </CardHeader>
+                  <CardContent className="space-y-4 p-5">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-2">
+                        <Label>导出格式</Label>
+                        <Select
+                          value={exportFormat}
+                          onValueChange={(v) =>
+                            setExportFormat(v as ExportFormat)
+                          }
+                        >
+                          <SelectTrigger data-testid="export-format-select">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {EXPORT_FORMATS.map((fmt) => (
+                              <SelectItem key={fmt} value={fmt}>
+                                {fmt.toUpperCase()}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>时长</Label>
+                        <Select
+                          value={String(exportDuration)}
+                          onValueChange={(v) =>
+                            setExportDuration(
+                              Number(v) as ExportDurationSeconds,
+                            )
+                          }
+                        >
+                          <SelectTrigger data-testid="export-duration-select">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {EXPORT_DURATIONS.map((sec) => (
+                              <SelectItem key={sec} value={String(sec)}>
+                                {sec} 秒
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>分辨率</Label>
+                        <Select
+                          value={exportResolutionKey}
+                          onValueChange={setExportResolutionKey}
+                        >
+                          <SelectTrigger data-testid="export-resolution-select">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {EXPORT_RESOLUTIONS.map((r) => (
+                              <SelectItem
+                                key={resolutionKey(r.width, r.height)}
+                                value={resolutionKey(r.width, r.height)}
+                              >
+                                {r.label}（{r.width}×{r.height}）
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      data-testid="create-export-job-button"
+                      disabled={isCreatingExport}
+                      onClick={handleCreateExport}
+                    >
+                      {isCreatingExport ? (
+                        <>
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          提交中…
+                        </>
+                      ) : (
+                        "导出视频"
+                      )}
+                    </Button>
+
+                    <div
+                      className="border-border space-y-2 border-t pt-4"
+                      data-testid="export-job-list"
+                    >
+                      <h3 className="text-foreground text-sm font-semibold">
+                        该记录的导出任务
+                      </h3>
+                      {isExportJobsLoading ? (
+                        <p className="text-muted-foreground text-sm">
+                          加载导出任务…
+                        </p>
+                      ) : exportJobs.length === 0 ? (
+                        <p className="text-muted-foreground text-sm">
+                          暂无导出任务
+                        </p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {exportJobs.map((job) => (
+                            <ExportJobListItem
+                              key={job.id}
+                              job={job}
+                              downloading={downloadingId === job.id}
+                              onDownload={() => handleDownload(job)}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              </>
             ) : (
               <Card>
                 <CardContent className="text-muted-foreground p-6 text-sm">
                   {isRecordsLoading
                     ? "加载动画记录…"
-                    : "还没有动画记录。生成一条后即可在此预览。"}
+                    : "还没有动画记录。生成一条后即可在此预览并导出视频。"}
                 </CardContent>
               </Card>
             )}
@@ -239,6 +480,84 @@ export function HtmlAnimationPage() {
       </div>
     </div>
   );
+}
+
+function ExportJobListItem({
+  job,
+  downloading,
+  onDownload,
+}: {
+  job: ExportJob;
+  downloading: boolean;
+  onDownload: () => void;
+}) {
+  const createdAtLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat("zh-CN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(job.createdAt)),
+    [job.createdAt],
+  );
+
+  const statusLabel = exportStatusLabel(job.status);
+
+  return (
+    <li
+      className="border-border flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+      data-testid={`export-job-${job.id}`}
+    >
+      <div className="min-w-0 space-y-1">
+        <div className="text-foreground text-sm font-medium">
+          {job.format.toUpperCase()} · {job.durationSeconds}s · {job.width}×
+          {job.height}
+        </div>
+        <div className="text-muted-foreground text-xs tabular-nums">
+          {statusLabel} · {createdAtLabel}
+        </div>
+        {job.status === "failed" && job.errorMessage ? (
+          <p
+            className="text-destructive text-xs"
+            data-testid={`export-job-error-${job.id}`}
+          >
+            {job.errorMessage}
+          </p>
+        ) : null}
+      </div>
+      {job.status === "succeeded" ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid={`download-export-${job.id}`}
+          disabled={downloading}
+          onClick={onDownload}
+        >
+          {downloading ? (
+            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+          ) : (
+            <Download className="mr-1 h-4 w-4" />
+          )}
+          下载
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
+function exportStatusLabel(status: string): string {
+  switch (status) {
+    case "queued":
+      return "排队中";
+    case "processing":
+      return "处理中";
+    case "succeeded":
+      return "已成功";
+    case "failed":
+      return "失败";
+    default:
+      return status;
+  }
 }
 
 function AnimationRecordListItem({

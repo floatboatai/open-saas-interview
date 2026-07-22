@@ -27,6 +27,7 @@ model User {
   tasks                     Task[]
   files                     File[]
   animationRecords          AnimationRecord[]
+  exportJobs                ExportJob[]
 }
 
 model GptResponse {
@@ -55,6 +56,46 @@ model AnimationRecord {
   title                     String
   /// 自包含 HTML 动画正文（仅内联 CSS）
   html                      String
+
+  /// 关联的视频导出任务
+  exportJobs                ExportJob[]
+}
+
+/// 导出任务：将某条动画记录转为视频的一次可追踪工作单元
+model ExportJob {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  /// 所属用户（与动画记录所有者一致）
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  /// 源动画记录；删除记录时级联删除任务行
+  animationRecord           AnimationRecord @relation(fields: [animationRecordId], references: [id], onDelete: Cascade)
+  animationRecordId         String
+
+  /// 导出格式：mp4 | webm
+  format                    String
+  /// 录制时长（秒）：5 | 10 | 15
+  durationSeconds           Int
+  /// 分辨率宽（像素）
+  width                     Int
+  /// 分辨率高（像素）
+  height                    Int
+  /// 帧率，固定 30
+  fps                       Int             @default(30)
+
+  /// 任务状态：queued | processing | succeeded | failed
+  status                    String
+  /// 失败时的可读错误信息
+  errorMessage              String?
+  /// 成功时本地视频文件绝对路径
+  filePath                  String?
+
+  @@index([animationRecordId, createdAt])
+  @@index([userId, createdAt])
+  @@index([status])
 }
 
 model Task {

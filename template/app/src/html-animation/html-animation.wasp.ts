@@ -1,5 +1,11 @@
-import { action, page, query, route, type Spec } from "@wasp.sh/spec";
+import { action, api, job, page, query, route, type Spec } from "@wasp.sh/spec";
 
+import { downloadExportJobVideo } from "./downloadExportApi" with { type: "ref" };
+import { processAnimationExportJob } from "./exportJobWorker" with { type: "ref" };
+import {
+  createExportJob,
+  getExportJobsForAnimation,
+} from "./exportOperations" with { type: "ref" };
 import { HtmlAnimationPage } from "./HtmlAnimationPage" with { type: "ref" };
 import {
   deleteAnimationRecord,
@@ -16,4 +22,21 @@ export const htmlAnimationSpec: Spec = [
   action(generateAnimation, { entities: ["User", "AnimationRecord"] }),
   query(getAnimationRecords, { entities: ["AnimationRecord"] }),
   action(deleteAnimationRecord, { entities: ["AnimationRecord"] }),
+  action(createExportJob, {
+    entities: ["User", "AnimationRecord", "ExportJob"],
+  }),
+  query(getExportJobsForAnimation, {
+    entities: ["AnimationRecord", "ExportJob"],
+  }),
+  job(processAnimationExportJob, {
+    executor: "PgBoss",
+    entities: ["ExportJob", "AnimationRecord"],
+    performExecutorOptions: {
+      pgBoss: { retryLimit: 0 },
+    },
+  }),
+  api("GET", "/export-jobs/:jobId/download", downloadExportJobVideo, {
+    auth: true,
+    entities: ["ExportJob"],
+  }),
 ];

@@ -20,7 +20,7 @@ export type GenerateAnimationModelResult = z.infer<
 >;
 
 /**
- * 校验 HTML 动画技术边界：禁止 script 与外链资源。
+ * 校验 HTML 动画技术边界：禁止 script、事件处理器与外链资源。
  * @returns 违规原因；合法则返回 null
  */
 export function getHtmlAnimationConstraintViolation(
@@ -31,7 +31,8 @@ export function getHtmlAnimationConstraintViolation(
   if (/<script[\s>]/i.test(html)) {
     return "HTML 动画不得包含 <script>";
   }
-  if (/on[a-z]+\s*=/i.test(html)) {
+  // 必须用词边界，避免误伤 meta viewport 的 content= 等属性
+  if (/\bon[a-z]+\s*=/i.test(html)) {
     return "HTML 动画不得包含内联事件处理器";
   }
   // 常见外链：http(s)、协议相对、以及 src/href 指向站外
