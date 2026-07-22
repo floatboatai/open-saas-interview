@@ -21,7 +21,8 @@ export async function generateAnimationWithLongTimeout(args: {
         retry: 0,
       })
       .json();
-    return deserialize(json) as AnimationRecord;
+    // 与 Wasp callOperation 一致：ky 的 .json() 为 unknown
+    return deserialize(json as any) as AnimationRecord;
   } catch (error) {
     throw handleApiError(error);
   }
