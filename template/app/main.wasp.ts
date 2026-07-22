@@ -13,6 +13,8 @@ import { head } from "./src/client/head.wasp";
 import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
 import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
 import { paymentSpec } from "./src/payment/payment.wasp";
+import { promptOptimizerSpec } from "./src/prompt-optimizer/prompt-optimizer.wasp";
+import { htmlAnimationSpec } from "./src/html-animation/html-animation.wasp";
 import { emailSender } from "./src/server/emailSender.wasp";
 import { userSpec } from "./src/user/user.wasp";
 
@@ -44,6 +46,8 @@ export default app({
     authSpec,
     userSpec,
     demoAiAppSpec,
+    promptOptimizerSpec,
+    htmlAnimationSpec,
     paymentSpec,
     fileUploadSpec,
     analyticsSpec,

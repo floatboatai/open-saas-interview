@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  animationRecords          AnimationRecord[]
 }
 
 model GptResponse {
@@ -37,6 +38,23 @@ model GptResponse {
   userId                    String
 
   content                   String
+}
+
+/// 动画记录：一次成功生成的 HTML 动画产物
+model AnimationRecord {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  /// 所属用户
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  /// 用户提交的动画 Prompt
+  prompt                    String
+  /// 模型自动生成的短标题，用于列表扫读
+  title                     String
+  /// 自包含 HTML 动画正文（仅内联 CSS）
+  html                      String
 }
 
 model Task {
