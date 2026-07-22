@@ -1,8 +1,13 @@
-import { generateAnimation } from "wasp/client/operations";
+import {
+  deleteAnimationRecord,
+  generateAnimation,
+  getAnimationRecords,
+  useQuery,
+} from "wasp/client/operations";
 import type { AnimationRecord } from "wasp/entities";
 import { Link, routes } from "wasp/client/router";
-import { ArrowRight, Loader2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -14,13 +19,46 @@ import { Label } from "../client/components/ui/label";
 import { Textarea } from "../client/components/ui/textarea";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
+import { cn } from "../client/utils";
 
 export function HtmlAnimationPage() {
   const [prompt, setPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
-  const [record, setRecord] = useState<AnimationRecord | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const previewSrcDoc = useMemo(() => record?.html ?? "", [record]);
+  const {
+    data: records = [],
+    isLoading: isRecordsLoading,
+    refetch: refetchRecords,
+  } = useQuery(getAnimationRecords);
+
+  // 选中记录：优先 selectedId，否则取列表第一条
+  const selectedRecord = useMemo(() => {
+    if (records.length === 0) {
+      return null;
+    }
+    if (selectedId) {
+      return records.find((r) => r.id === selectedId) ?? records[0] ?? null;
+    }
+    return records[0] ?? null;
+  }, [records, selectedId]);
+
+  // 列表变化后校正选中项（删除当前项时回退到最新一条）
+  useEffect(() => {
+    if (records.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (selectedId && !records.some((r) => r.id === selectedId)) {
+      setSelectedId(records[0]?.id ?? null);
+    }
+  }, [records, selectedId]);
+
+  const previewSrcDoc = useMemo(
+    () => selectedRecord?.html ?? "",
+    [selectedRecord],
+  );
 
   const handleGenerate = async () => {
     const trimmed = prompt.trim();
@@ -35,7 +73,8 @@ export function HtmlAnimationPage() {
     try {
       setIsGenerating(true);
       const created = await generateAnimation({ prompt: trimmed });
-      setRecord(created);
+      await refetchRecords();
+      setSelectedId(created.id);
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
@@ -47,10 +86,7 @@ export function HtmlAnimationPage() {
           description: "请前往定价页购买额度或订阅。",
           style: { minWidth: "400px" },
           action: (
-            <ToastAction
-              altText="前往定价页购买额度或订阅"
-              asChild
-            >
+            <ToastAction altText="前往定价页购买额度或订阅" asChild>
               <Link to={routes.PricingPageRoute.to}>
                 前往定价页 <ArrowRight className="ml-1 h-4 w-4" />
               </Link>
@@ -61,12 +97,29 @@ export function HtmlAnimationPage() {
         toast({
           title: "生成失败",
           description:
-            err instanceof Error ? err.message : "Something went wrong",
+            err instanceof Error ? err.message : "出错了，请稍后重试",
           variant: "destructive",
         });
       }
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      setDeletingId(id);
+      await deleteAnimationRecord({ id });
+      await refetchRecords();
+      toast({ title: "已删除动画记录" });
+    } catch (err) {
+      toast({
+        title: "删除失败",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -119,28 +172,133 @@ export function HtmlAnimationPage() {
           </Card>
         </section>
 
-        {record && (
-          <section className="space-y-4" data-testid="animation-preview-section">
-            <Card>
-              <CardHeader className="border-b py-3">
-                <CardTitle className="text-base">{record.title}</CardTitle>
-                <p className="text-muted-foreground mt-1 text-sm">
-                  动画 Prompt：{record.prompt}
-                </p>
-              </CardHeader>
-              <CardContent className="p-0">
-                <iframe
-                  title={record.title}
-                  data-testid="animation-preview"
-                  srcDoc={previewSrcDoc}
-                  sandbox=""
-                  className="bg-background h-[420px] w-full border-0"
-                />
-              </CardContent>
-            </Card>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <section className="min-w-0 space-y-4">
+            {selectedRecord ? (
+              <Card data-testid="animation-preview-section">
+                <CardHeader className="border-b py-3">
+                  <CardTitle className="text-base">
+                    {selectedRecord.title}
+                  </CardTitle>
+                  <p className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words">
+                    动画 Prompt：{selectedRecord.prompt}
+                  </p>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <iframe
+                    title={selectedRecord.title}
+                    data-testid="animation-preview"
+                    srcDoc={previewSrcDoc}
+                    sandbox=""
+                    className="bg-background h-[420px] w-full border-0"
+                  />
+                </CardContent>
+              </Card>
+            ) : (
+              <Card>
+                <CardContent className="text-muted-foreground p-6 text-sm">
+                  {isRecordsLoading
+                    ? "加载动画记录…"
+                    : "还没有动画记录。生成一条后即可在此预览。"}
+                </CardContent>
+              </Card>
+            )}
           </section>
-        )}
+
+          <aside className="space-y-3" data-testid="animation-record-list">
+            <h2 className="text-foreground text-sm font-semibold tracking-wide">
+              我的动画记录
+            </h2>
+            {isRecordsLoading ? (
+              <p className="text-muted-foreground text-sm">加载中…</p>
+            ) : records.length === 0 ? (
+              <p className="text-muted-foreground text-sm">暂无记录</p>
+            ) : (
+              <ul className="max-h-[32rem] space-y-2 overflow-y-auto">
+                {records.map((item) => (
+                  <AnimationRecordListItem
+                    key={item.id}
+                    record={item}
+                    selected={selectedRecord?.id === item.id}
+                    deleting={deletingId === item.id}
+                    onSelect={() => setSelectedId(item.id)}
+                    onDelete={() => handleDelete(item.id)}
+                  />
+                ))}
+              </ul>
+            )}
+          </aside>
+        </div>
       </div>
     </div>
+  );
+}
+
+function AnimationRecordListItem({
+  record,
+  selected,
+  deleting,
+  onSelect,
+  onDelete,
+}: {
+  record: AnimationRecord;
+  selected: boolean;
+  deleting: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  const createdAtLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat("zh-CN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(record.createdAt)),
+    [record.createdAt],
+  );
+
+  return (
+    <li>
+      <div
+        className={cn(
+          "flex items-start gap-2 rounded-lg border p-3 transition-colors",
+          selected
+            ? "border-primary/40 bg-primary/5 ring-primary/15 ring-1"
+            : "border-border hover:bg-muted/40",
+        )}
+      >
+        <button
+          type="button"
+          className="min-w-0 flex-1 text-left"
+          data-testid={`animation-record-${record.id}`}
+          onClick={onSelect}
+        >
+          <div className="text-foreground truncate text-sm font-medium">
+            {record.title}
+          </div>
+          <div className="text-muted-foreground mt-1 text-xs tabular-nums">
+            {createdAtLabel}
+          </div>
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-destructive hover:text-destructive/80 h-8 w-8 shrink-0 p-0"
+          title="删除动画记录"
+          disabled={deleting}
+          data-testid={`delete-animation-${record.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+        >
+          {deleting ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Trash2 className="h-4 w-4" />
+          )}
+        </Button>
+      </div>
+    </li>
   );
 }

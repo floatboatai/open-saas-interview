@@ -1,6 +1,10 @@
-import type { User } from "wasp/entities";
+import type { AnimationRecord, User } from "wasp/entities";
 import { HttpError, prisma } from "wasp/server";
-import type { GenerateAnimation } from "wasp/server/operations";
+import type {
+  DeleteAnimationRecord,
+  GenerateAnimation,
+  GetAnimationRecords,
+} from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import {
@@ -84,6 +88,60 @@ export const generateAnimation: GenerateAnimation<
   }
 
   return createRecord;
+};
+
+/**
+ * 列出当前用户的动画记录（新到旧）。
+ */
+export const getAnimationRecords: GetAnimationRecords<
+  void,
+  AnimationRecord[]
+> = async (_args, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  return context.entities.AnimationRecord.findMany({
+    where: { userId: context.user.id },
+    orderBy: { createdAt: "desc" },
+  });
+};
+
+const deleteAnimationRecordInputSchema = z.object({
+  id: z.string().min(1),
+});
+
+type DeleteAnimationRecordInput = z.infer<
+  typeof deleteAnimationRecordInputSchema
+>;
+
+/**
+ * 删除当前用户拥有的一条动画记录。
+ */
+export const deleteAnimationRecord: DeleteAnimationRecord<
+  DeleteAnimationRecordInput,
+  AnimationRecord
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  const { id } = ensureArgsSchemaOrThrowHttpError(
+    deleteAnimationRecordInputSchema,
+    rawArgs,
+  );
+
+  const existing = await context.entities.AnimationRecord.findFirst({
+    where: { id, userId: context.user.id },
+  });
+
+  if (!existing) {
+    throw new HttpError(404, "动画记录不存在或无权删除");
+  }
+
+  return context.entities.AnimationRecord.delete({
+    where: { id },
+  });
 };
 
 function isUserSubscribed(user: User) {

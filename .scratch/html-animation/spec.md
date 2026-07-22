@@ -1,91 +1,91 @@
-# Spec: AI HTML 动画
+# Spec：AI HTML 动画
 
 Status: ready-for-agent
 
-## Problem Statement
+## 问题陈述
 
 已登录用户想用自然语言描述一段动画意图，立刻得到可预览的 HTML 动画，并能事后回看或删掉不满意的结果。当前产品虽有 AI Scheduler 与 Prompt 优化器，但都不产出可预览的 HTML 动画，也没有动画记录。
 
-## Solution
+## 方案
 
 新增独立功能 **HTML 动画**：用户在专用页提交 **动画 Prompt**，系统 **生成** 一份仅含内联 CSS/`@keyframes` 的自包含 **HTML 动画**，用沙箱 **预览**，并持久化为 **动画记录**（含模型产出的 **动画标题**）。同页可浏览历史记录、切换预览、删除记录。需登录；AI 额度规则与 AI Scheduler / Prompt 优化器一致。顶部导航在 Prompt 优化器旁提供入口。
 
-## User Stories
+## 用户故事
 
-1. As an authenticated user, I want a top-nav item named「HTML 动画」next to「Prompt 优化器」, so that I can open the feature without hunting through other demos.
-2. As an authenticated user, I want `/html-animation` to require login, so that anonymous visitors cannot consume AI credits or create records.
-3. As an unauthenticated visitor, I want to be redirected to login when opening HTML 动画, so that the auth boundary is clear.
-4. As an authenticated user, I want a textarea for my Animation Prompt, so that I can describe the animation I want.
-5. As an authenticated user, I want a primary Generate Animation action, so that I can turn my Animation Prompt into an HTML Animation.
-6. As an authenticated user, I want empty Animation Prompt submissions to be rejected with a clear message, so that I do not waste a credit on blank input.
-7. As an authenticated user, I want excessively long Animation Prompts to be rejected or truncated by a documented limit, so that the system stays reliable.
-8. As an authenticated user with remaining credits (or an active subscription), I want Generate Animation to call the model and return an HTML Animation, so that I get a usable previewable artifact.
-9. As an authenticated user without subscription and with zero credits, I want Generate Animation to fail with an out-of-credits signal and a path to pricing, so that I understand why generation stopped.
-10. As an authenticated user, I want a successful Generate Animation to decrement one credit when I am not subscribed, so that billing matches AI Scheduler / Prompt 优化器.
-11. As a subscribed authenticated user, I want Generate Animation not to decrement credits, so that my subscription covers AI usage consistently with other demos.
-12. As an authenticated user, I want a failed model call not to create an Animation Record, so that my list is not polluted with empty failures.
-13. As an authenticated user, I want a failed model call not to charge a credit when generation did not succeed, so that I am not charged for errors.
-14. As an authenticated user, I want the generated HTML Animation to be a self-contained HTML document, so that preview does not depend on external assets.
-15. As an authenticated user, I want the HTML Animation to use only inline CSS / `@keyframes` (no `<script>`, no external links), so that the artifact stays a controllable animation rather than a mini-app.
-16. As an authenticated user, I want the system to reject or regenerate when the model returns forbidden constructs (script/external resources), so that Preview stays within the agreed tech boundary.
-17. As an authenticated user, I want each successful generation to produce an Animation Title automatically, so that my list is scannable without typing a title.
-18. As an authenticated user, I want the Animation Record to store Animation Prompt, Animation Title, HTML Animation body, owner, and created time, so that I can revisit what I asked for and what I got.
-19. As an authenticated user, I want the current HTML Animation to appear in a sandboxed Preview immediately after generation, so that I can verify the result without leaving the page.
-20. As an authenticated user, I want Preview to use a sandbox that does not grant unnecessary capabilities (especially no need for scripts if JS is forbidden), so that malicious or accidental markup is contained.
-21. As an authenticated user, I want a list of my Animation Records on the same page, so that I can browse past generations without a second route.
-22. As an authenticated user, I want list items to show Animation Title and created time, so that I can find the right record quickly.
-23. As an authenticated user, I want to select an Animation Record from the list to load it into Preview, so that I can re-watch older animations.
-24. As an authenticated user, I want selecting a record to also surface its Animation Prompt (at least in a secondary read-only area), so that I remember what I asked.
-25. As an authenticated user, I want to delete an Animation Record I own, so that I can remove unwanted results.
-26. As an authenticated user, I want deleting the currently previewed record to clear or fall back Preview sensibly, so that the UI does not show a deleted animation.
-27. As an authenticated user, I want delete to be denied for records I do not own, so that my animations are private.
-28. As an authenticated user, I want listing to return only my Animation Records, ordered newest first, so that privacy and recency match expectations.
-29. As an authenticated user, I want Generate Animation to be disabled or show loading while in flight, so that I do not double-submit.
-30. As an authenticated user, I want Chinese UI copy for the page (aligned with「HTML 动画」nav), so that the product language matches Prompt 优化器.
-31. As a product owner, I want HTML 动画 to remain independent from Prompt 优化器 data flow, so that optimizing a prompt is never a required step to generate an animation.
-32. As a developer agent, I want a Playwright E2E seam covering generate → preview → list → delete → credit exhaustion, so that acceptance is validated at the highest existing test style in the repo.
-33. As an authenticated user, I want navigation between HTML 动画 and Prompt 优化器 without losing unrelated app state unexpectedly, so that the two demos feel like sibling tools.
-34. As an authenticated user with many Animation Records, I want the list to remain usable (scroll or reasonable default page size), so that history does not break the layout.
-35. As an authenticated user, I want generation errors other than credits (validation, model failure) to show a destructive toast or equivalent, so that failures are actionable.
+1. 作为已登录用户，我希望顶部导航在「Prompt 优化器」旁有「HTML 动画」，以便快速进入该功能。
+2. 作为已登录用户，我希望 `/html-animation` 必须登录才能访问，以免匿名访客消耗 AI 额度或创建记录。
+3. 作为未登录访客，我希望打开 HTML 动画时被引导去登录，以便鉴权边界清晰。
+4. 作为已登录用户，我希望有动画 Prompt 输入框，以便描述想要的动画。
+5. 作为已登录用户，我希望有「生成动画」主操作，以便把动画 Prompt 变成 HTML 动画。
+6. 作为已登录用户，我希望空的动画 Prompt 会被拒绝并给出明确提示，以免浪费额度。
+7. 作为已登录用户，我希望过长的动画 Prompt 按已文档化的上限被拒绝或截断，以便系统保持稳定。
+8. 作为仍有额度或已订阅的已登录用户，我希望生成动画会调用模型并返回 HTML 动画，以便得到可预览产物。
+9. 作为无订阅且额度为 0 的已登录用户，我希望生成失败并提示额度不足且可前往定价页，以便知道为何无法继续。
+10. 作为未订阅的已登录用户，我希望一次成功生成扣除 1 点额度，以便计费与 AI Scheduler / Prompt 优化器一致。
+11. 作为已订阅的已登录用户，我希望生成动画不扣额度，以便订阅权益与其它 demo 一致。
+12. 作为已登录用户，我希望模型调用失败时不创建动画记录，以免列表出现空失败项。
+13. 作为已登录用户，我希望生成未成功时不扣额度，以免为错误付费。
+14. 作为已登录用户，我希望生成的 HTML 动画是自包含 HTML 文档，以便预览不依赖外部资源。
+15. 作为已登录用户，我希望 HTML 动画仅使用内联 CSS / `@keyframes`（无 `<script>`、无外链），以便产物是可控动画而非迷你应用。
+16. 作为已登录用户，我希望模型返回违禁结构（script/外链等）时系统拒绝或重新生成，以便预览落在约定技术边界内。
+17. 作为已登录用户，我希望每次成功生成自动产出动画标题，以便列表可扫读且无需手填标题。
+18. 作为已登录用户，我希望动画记录保存动画 Prompt、动画标题、HTML 正文、所属用户与创建时间，以便事后回看「问了什么、得到了什么」。
+19. 作为已登录用户，我希望生成后立刻在沙箱预览中看到当前 HTML 动画，以便无需离开页面即可验收。
+20. 作为已登录用户，我希望预览沙箱不授予多余能力（禁 JS 时无需 `allow-scripts`），以便恶意或意外标记被隔离。
+21. 作为已登录用户，我希望同页有我的动画记录列表，以便无需第二路由即可浏览历史。
+22. 作为已登录用户，我希望列表项展示动画标题与创建时间，以便快速找到目标记录。
+23. 作为已登录用户，我希望点选一条动画记录即可加载到预览，以便回看旧动画。
+24. 作为已登录用户，我希望点选记录时还能看到该条动画 Prompt（至少只读次要区域），以便回忆当时输入。
+25. 作为已登录用户，我希望能删除自己的动画记录，以便清理不满意结果。
+26. 作为已登录用户，我希望删除当前正在预览的记录时，预览清空或合理回退，以免界面残留已删动画。
+27. 作为已登录用户，我希望无法删除不属于自己的记录，以便动画保持私有。
+28. 作为已登录用户，我希望列表只返回我的动画记录且按新到旧排序，以便隐私与时效符合预期。
+29. 作为已登录用户，我希望生成进行中时按钮禁用或显示 loading，以免重复提交。
+30. 作为已登录用户，我希望页面文案为中文（与「HTML 动画」导航一致），以便产品语言对齐 Prompt 优化器。
+31. 作为产品负责人，我希望 HTML 动画与 Prompt 优化器无数据承接，以便优化 Prompt 不是生成动画的前置步骤。
+32. 作为开发代理，我希望有 Playwright E2E 缝合点覆盖 生成→预览→列表→删除→额度耗尽，以便按仓库既有最高层测试风格验收。
+33. 作为已登录用户，我希望在 HTML 动画与 Prompt 优化器之间切换时不意外丢失无关状态，以便二者像并列工具。
+34. 作为拥有大量动画记录的已登录用户，我希望列表仍可用（滚动或合理默认分页），以免历史撑破布局。
+35. 作为已登录用户，我希望额度以外的生成错误（校验、模型失败）以 destructive toast 或等价方式展示，以便失败可行动。
 
-## Implementation Decisions
+## 实现决策
 
-- Add a new feature module for HTML 动画, registered like other demo features (route + operations + page), and add a demo nav item「HTML 动画」beside「Prompt 优化器」pointing at `/html-animation`.
-- Persist a dedicated Animation Record entity owned by User (do not overload GptResponse). Fields at minimum: id, createdAt, userId, animation prompt text, animation title, HTML animation body.
-- Expose a Generate Animation action that: requires auth; validates Animation Prompt; enforces credit/subscription rules consistent with existing AI demos; calls the model; validates tech constraints on returned HTML; creates Animation Record; returns the record (or equivalent DTO) for immediate Preview.
-- Expose a query to list the current user’s Animation Records (newest first).
-- Expose a delete action scoped to the owning user.
-- Model output contract should include both Animation Title and HTML Animation body in one successful generation round-trip (structured output / tool call pattern consistent with other OpenAI demos).
-- Prompt the model for self-contained HTML with inline CSS/`@keyframes` only; forbid `<script>` and external URLs/resources.
-- Preview via sandboxed iframe (or equivalent); prefer a sandbox without `allow-scripts` given JS is out of scope.
-- Credits: check insufficiency before charging; only decrement after a successful generation that persists a record (align with “don’t charge on failure” user expectation; if existing demos differ slightly, prefer not charging on hard failures).
-- Reuse existing toast / pricing deep-link UX patterns for HTTP 402.
-- Page composition: Animation Prompt input + Generate control; Preview panel; Animation Record list with select + delete.
-- No edit-title / notes / separate list route in v1.
-- Primary test seam: Playwright E2E (see Testing Decisions). No required new unit-test seam in v1.
+- 新增 HTML 动画功能模块，按其它 demo 方式注册（路由 + operations + 页面），并在「Prompt 优化器」旁增加导航「HTML 动画」，指向 `/html-animation`。
+- 持久化独立的动画记录实体，归属 User（不复用 GptResponse）。字段至少包含：id、createdAt、userId、动画 Prompt、动画标题、HTML 正文。
+- 提供「生成动画」action：需鉴权；校验动画 Prompt；额度/订阅规则与现有 AI demo 一致；调用模型；校验返回 HTML 的技术约束；创建动画记录；返回记录（或等价 DTO）供立即预览。
+- 提供 query：列出当前用户的动画记录（新到旧）。
+- 提供 delete action：仅限记录所有者。
+- 模型输出契约应在一次成功往返中同时包含动画标题与 HTML 正文（结构化输出 / tool call，风格对齐其它 OpenAI demo）。
+- 提示模型只产出自包含、仅内联 CSS/`@keyframes` 的 HTML；禁止 `<script>` 与外链资源。
+- 预览使用沙箱 iframe（或等价方案）；因禁 JS，优先不带 `allow-scripts` 的 sandbox。
+- 额度：不足时先拒绝；仅在成功生成并落库后扣减（对齐「失败不扣费」；若与个别现有 demo 略有差异，优先失败不扣）。
+- 复用现有 HTTP 402 的 toast / 定价页跳转交互。
+- 页面构成：动画 Prompt 输入 + 生成控件；预览面板；可点选与删除的动画记录列表。
+- v1 不做改标题/备注、不做独立列表路由。
+- 主测试缝合点：Playwright E2E（见测试决策）。v1 不强制新增单元测试缝合点。
 
-## Testing Decisions
+## 测试决策
 
-- Good tests assert external behavior only (what the user can see and what HTTP outcomes occur), not internal React state or Prisma call graphs.
-- Primary module under test: the HTML 动画 user journey at the page/operations boundary via Playwright.
-- Prior art: `template/e2e-tests` demo app serial tests (signup/login utils, credit exhaustion, wait for operation request/response, `data-testid` hooks).
-- Suggested E2E coverage: open `/html-animation` when authenticated; generate with a short Animation Prompt; assert Preview visible and list shows Animation Title; select another record if multiple; delete a record; after credits exhausted, generation fails with out-of-credits UX.
-- Avoid asserting exact HTML markup from the model beyond coarse constraints (e.g. no `<script` in returned body) if flaky; prefer stable UI markers and list/preview presence.
-- Mocking OpenAI is optional; follow demo-app precedent (live calls) unless flakiness forces a mock at the operation edge later.
+- 好测试只断言外部行为（用户可见结果与关键 HTTP 结果），不测 React 内部 state 或 Prisma 调用图。
+- 主要被测模块：HTML 动画用户旅程（页面 / operations 边界），用 Playwright。
+- 既有范例：`template/e2e-tests` 中 demo app 串行测试（注册登录工具、额度耗尽、等待 operation 请求/响应、`data-testid`）。
+- 建议 E2E 覆盖：已登录打开 `/html-animation`；用短动画 Prompt 生成；断言预览可见且列表出现动画标题；有多条时可点选切换；删除一条；额度耗尽后生成失败并出现额度不足反馈。
+- 避免断言模型返回的精确 HTML（易碎）；粗约束（如正文无 `<script`）可酌情；优先稳定的 UI 标记与列表/预览可见性。
+- Mock OpenAI 可选；默认跟随 demo-app（真实调用），除非抖动迫使在 operation 边界加 mock。
 
-## Out of Scope
+## 不在范围内
 
-- Feeding Optimized Prompt from Prompt 优化器 into HTML 动画 automatically
-- Editing Animation Title or adding notes
-- Separate “my animations” route
-- JS-powered or externally linked animations
-- Export/download, sharing public links, collaboration
-- Video/GIF rendering, timeline editors, asset uploads
-- Admin moderation tooling
-- Changing global credit pricing beyond reusing existing rules
+- 自动把 Prompt 优化器的优化 Prompt 灌入 HTML 动画
+- 编辑动画标题或添加备注
+- 独立的「我的动画」路由
+- 依赖 JS 或外链的动画
+- 导出/下载、公开分享链接、协作
+- 视频/GIF 渲染、时间轴编辑器、资源上传
+- 管理端审核工具
+- 改变全局额度定价（仅复用现有规则）
 
-## Further Notes
+## 补充说明
 
-- Domain vocabulary lives in root `CONTEXT.md` under「AI HTML 动画」; prefer those terms in tickets and UI copy.
-- Grilling consensus: independent feature; self-contained CSS-only HTML; same-page preview + list; preview + delete; auto Animation Title; auth + credits aligned with other AI demos; nav「HTML 动画」/ `/html-animation`.
-- If implementation extracts a pure HTML-constraint validator, tests for it are additive and not required to satisfy this spec’s single primary seam.
+- 领域词表在根目录 `CONTEXT.md` 的「AI HTML 动画」小节；工单与 UI 文案优先使用这些术语。
+- Grilling 共识：独立功能；自包含仅 CSS 的 HTML；同页预览 + 列表；可预览可删除；自动动画标题；鉴权与额度对齐其它 AI demo；导航「HTML 动画」/ `/html-animation`。
+- 若实现抽出纯 HTML 约束校验函数，其测试为增量项，不作为满足本 spec 单一主缝合点的必要条件。
