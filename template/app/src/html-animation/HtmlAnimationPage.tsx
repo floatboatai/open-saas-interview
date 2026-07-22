@@ -115,7 +115,7 @@ export function HtmlAnimationPage() {
     } catch (err) {
       toast({
         title: "删除失败",
-        description: err instanceof Error ? err.message : "Something went wrong",
+        description: err instanceof Error ? err.message : "出错了，请稍后重试",
         variant: "destructive",
       });
     } finally {
