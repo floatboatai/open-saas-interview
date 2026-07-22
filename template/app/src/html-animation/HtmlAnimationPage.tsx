@@ -142,6 +142,7 @@ export function HtmlAnimationPage() {
                 <Label htmlFor="animation-prompt">动画 Prompt</Label>
                 <Textarea
                   id="animation-prompt"
+                  data-testid="animation-prompt-input"
                   placeholder="例如：一只橙色小猫从屏幕左侧弹跳到右侧，背景是浅色渐变…"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
@@ -177,10 +178,16 @@ export function HtmlAnimationPage() {
             {selectedRecord ? (
               <Card data-testid="animation-preview-section">
                 <CardHeader className="border-b py-3">
-                  <CardTitle className="text-base">
+                  <CardTitle
+                    className="text-base"
+                    data-testid="animation-preview-title"
+                  >
                     {selectedRecord.title}
                   </CardTitle>
-                  <p className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words">
+                  <p
+                    className="text-muted-foreground mt-1 text-sm whitespace-pre-wrap break-words"
+                    data-testid="animation-preview-prompt"
+                  >
                     动画 Prompt：{selectedRecord.prompt}
                   </p>
                 </CardHeader>
