@@ -1,7 +1,6 @@
 import type { PrismaPromise } from "@prisma/client";
-import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError, prisma } from "wasp/server";
+import { HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
@@ -12,10 +11,14 @@ import type {
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
+import {
+  createOpenAiClient,
+  getOpenAiChatModel,
+} from "../server/openaiClient";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openAi = createOpenAiClient();
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
@@ -250,7 +253,7 @@ async function generateScheduleWithGpt(
   }));
 
   const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: getOpenAiChatModel(), // you can override via OPENAI_MODEL env
     messages: [
       {
         role: "system",
@@ -274,12 +277,7 @@ async function generateScheduleWithGpt(
         },
       },
     ],
-    tool_choice: {
-      type: "function",
-      function: {
-        name: "parseTodaysSchedule",
-      },
-    },
+    tool_choice: "auto",
     temperature: 1,
   });
 
