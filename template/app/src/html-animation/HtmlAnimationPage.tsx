@@ -2,7 +2,6 @@ import {
   createExportJob,
   deleteAnimationRecord,
   deleteExportJob,
-  generateAnimation,
   getAnimationRecords,
   getExportJobDownloadPayload,
   getExportJobsForAnimation,
@@ -44,6 +43,7 @@ import {
   type ExportDurationSeconds,
   type ExportFormat,
 } from "./exportConstants";
+import { generateAnimationWithLongTimeout } from "./generateAnimationClient";
 
 export function HtmlAnimationPage() {
   const [prompt, setPrompt] = useState("");
@@ -133,7 +133,9 @@ export function HtmlAnimationPage() {
 
     try {
       setIsGenerating(true);
-      const created = await generateAnimation({ prompt: trimmed });
+      const created = await generateAnimationWithLongTimeout({
+        prompt: trimmed,
+      });
       await refetchRecords();
       setSelectedId(created.id);
     } catch (err) {
@@ -324,9 +326,9 @@ export function HtmlAnimationPage() {
                   placeholder="例如：一只橙色小猫从屏幕左侧弹跳到右侧，背景是浅色渐变…"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  rows={3}
+                  rows={4}
                   maxLength={4000}
-                  className="min-h-20 resize-y text-[15px] leading-relaxed"
+                  className="min-h-24 resize-y text-[15px] leading-relaxed"
                 />
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <Button
