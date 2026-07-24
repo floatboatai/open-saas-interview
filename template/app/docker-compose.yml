@@ -1,0 +1,27 @@
+version: '3.8'
+services:
+  wasp-dev:
+    build: .
+    volumes:
+      - .:/app
+    ports:
+      - "3000:3000"  # 前端端口
+      - "3001:3001"  # 后端端口
+    stdin_open: true # 保持标准输入打开
+    tty: true        # 分配一个伪终端，保证容器不退出
+    command: /bin/bash
+
+  db:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: opensaas_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      
+volumes:
+  pgdata:

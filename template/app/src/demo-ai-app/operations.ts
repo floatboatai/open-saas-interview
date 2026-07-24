@@ -17,6 +17,10 @@ import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
+// --- 新增：风控防刷配置 ---
+const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1分钟限流时间窗口
+const MAX_REQUESTS_PER_WINDOW = 3;      // 每分钟最多允许调用3次
+
 //#region Actions
 const generateGptResponseInputSchema = z.object({
   hours: z.number(),
@@ -35,65 +39,111 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
+  const userId = context.user.id;
+
+  // ==========================================
+  // 1. 新增：限流防刷 (Rate Limiting)
+  // ==========================================
+  const windowStart = new Date(Date.now() - RATE_LIMIT_WINDOW_MS);
+  const recentUsages = await context.entities.AiUsage.count({
+    where: { userId: userId, createdAt: { gte: windowStart } }
+  });
+
+  if (recentUsages >= MAX_REQUESTS_PER_WINDOW) {
+    // 异步记录恶意触发限流的日志，不阻塞主流程抛出异常
+    await context.entities.AiUsage.create({
+      data: { userId, action: 'generate_schedule', cost: 0, status: 'RATE_LIMITED' }
+    }).catch(console.error);
+    
+    throw new HttpError(429, "Too many requests. Please try again later.");
+  }
+
+  // 2. 参数校验与前置数据查询 (保留原有逻辑)
   const { hours } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
+  
   const tasks = await context.entities.Task.findMany({
     where: {
-      user: {
-        id: context.user.id,
-      },
+      user: { id: userId },
     },
   });
 
+  // 3. 调用外部 AI 接口 (耗时操作，必须放在数据库事务之外)
   console.log("Calling open AI api");
   const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
   if (generatedSchedule === null) {
+    await context.entities.AiUsage.create({
+      data: { userId, action: 'generate_schedule', cost: 0, status: 'ERROR' }
+    }).catch(console.error);
+    
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
     );
   }
 
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
+  // ==========================================
+  // 4. 核心重构：防并发超卖的交互式事务 (Interactive Transaction)
+  // ==========================================
+  const isSubscribed = isUserSubscribed(context.user);
+  const cost = isSubscribed ? 0 : 1; // 订阅用户不扣费，但留审计流水
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
+  console.log("Executing transaction for credits and saving response");
+  
+  try {
+    // 使用 $transaction(async (tx) => {}) 替代原有的 PrismaPromise 数组并发执行
+    // 确保查询余额和扣费在同一个数据库事务中原子化完成
+    await prisma.$transaction(async (tx) => {
+      // 如果未订阅，检查额度并扣费
+      if (!isSubscribed) {
+        // 事务内实时查询余额，杜绝高并发超卖
+        const currentUser = await tx.user.findUnique({
+          where: { id: userId },
+          select: { credits: true }
+        });
 
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
+        if (!currentUser || currentUser.credits < cost) {
+          throw new Error("INSUFFICIENT_CREDITS");
+        }
+
+        // 执行扣费
+        await tx.user.update({
+          where: { id: userId },
+          data: { credits: { decrement: cost } }
+        });
+      }
+
+      // 保存生成的响应结果
+      await tx.gptResponse.create({
         data: {
-          credits: {
-            decrement: 1,
-          },
+          user: { connect: { id: userId } },
+          content: JSON.stringify(generatedSchedule),
         },
       });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
 
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
+      // 无论是否订阅，都记录 AI 调用流水账 (审计用)
+      await tx.aiUsage.create({
+        data: {
+          userId,
+          action: 'generate_schedule',
+          cost,
+          status: 'SUCCESS'
+        }
+      });
+    });
+  } catch (error: any) {
+    if (error.message === "INSUFFICIENT_CREDITS") {
+      // 如果是因为余额不足回滚，补记一条失败流水
+      await context.entities.AiUsage.create({
+        data: { userId, action: 'generate_schedule', cost: 0, status: 'INSUFFICIENT_CREDITS' }
+      }).catch(console.error);
+      throw new HttpError(402, "User has no subscription and is out of credits");
+    }
+    console.error("Transaction failed:", error);
+    throw new HttpError(500, "Failed to save data and deduct credits");
+  }
 
   return generatedSchedule;
 };
