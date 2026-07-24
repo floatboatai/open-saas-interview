@@ -14,7 +14,8 @@ export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
-  action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
+  //加上 "AiUsage"，让接口拥有操作流水表的权限
+  action(generateGptResponse, { entities: ["User", "Task", "GptResponse", "AiUsage"] }),
 
   query(getAllTasksByUser, { entities: ["Task"] }),
   action(createTask, { entities: ["Task"] }),
