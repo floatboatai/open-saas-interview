@@ -11,9 +11,10 @@ import {
 import { Separator } from "../client/components/ui/separator";
 import {
   PaymentPlanId,
-  SubscriptionStatus,
+  isUserSubscribed,
   parsePaymentPlanId,
   prettyPaymentPlanName,
+  type SubscriptionStatus,
 } from "../payment/plans";
 
 export function AccountPage({ user }: { user: User }) {
@@ -187,10 +188,7 @@ function CustomerPortalButton() {
 function BuyMoreButton({
   subscriptionStatus,
 }: Pick<User, "subscriptionStatus">) {
-  if (
-    subscriptionStatus === SubscriptionStatus.Active ||
-    subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  ) {
+  if (isUserSubscribed({ subscriptionStatus })) {
     return null;
   }
 

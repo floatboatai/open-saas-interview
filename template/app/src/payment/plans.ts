@@ -1,3 +1,5 @@
+import type { User } from "wasp/entities";
+
 export enum SubscriptionStatus {
   PastDue = "past_due",
   CancelAtPeriodEnd = "cancel_at_period_end",
@@ -55,5 +57,20 @@ export function parsePaymentPlanId(planId: string): PaymentPlanId {
 export function getSubscriptionPaymentPlanIds(): PaymentPlanId[] {
   return Object.values(PaymentPlanId).filter(
     (planId) => paymentPlans[planId].effect.kind === "subscription",
+  );
+}
+
+/**
+ * The credit-gating subscription predicate: users in these two states keep
+ * their access without spending credits. This is the only definition of the
+ * predicate — features must not inline the equivalent status comparison.
+ *
+ * Note this is not the same question as "does this user have a customer
+ * portal", which `PricingPage` answers with a different predicate.
+ */
+export function isUserSubscribed(user: Pick<User, "subscriptionStatus">) {
+  return (
+    user.subscriptionStatus === SubscriptionStatus.Active ||
+    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
   );
 }

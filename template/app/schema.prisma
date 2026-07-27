@@ -23,9 +23,21 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  htmlAnimations            HtmlAnimation[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+}
+
+model HtmlAnimation {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  prompt                    String
+  html                      String
 }
 
 model GptResponse {
