@@ -14,3 +14,13 @@ app_diff/
 
 # Blog scripts.
 opensaas-sh/blog/scripts/
+
+# Loop engineering process docs (not part of the template delivery surface).
+docs/
+prompt/
+skill/
+AGENTS.md
+
+# Derived app trees materialized in-place by `patch.sh`; never committed.
+opensaas-sh/app/
+template-test/app/
