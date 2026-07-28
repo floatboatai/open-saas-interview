@@ -21,8 +21,11 @@ model User {
   subscriptionPlan          String?         // 'hobby', 'pro'
   datePaid                  DateTime?
   credits                   Int             @default(3)
+  dailyAiCalls              Int             @default(10)
+  lastAiCallDate            DateTime?
 
   gptResponses              GptResponse[]
+  aiUsageLogs               AIUsageLog[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
@@ -108,4 +111,25 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AIUsageLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  operation                 String
+  status                    String
+  inputTokens               Int?
+  outputTokens              Int?
+  cost                      Float?
+  duration                  Int?
+  errorMessage              String?
+  requestId                 String          @unique
+
+  @@index([userId, createdAt])
+  @@index([operation, createdAt])
+  @@index([status])
 }
