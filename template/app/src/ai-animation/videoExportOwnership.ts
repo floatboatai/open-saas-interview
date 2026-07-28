@@ -72,12 +72,13 @@ export function ownedExportTaskArgs(userId: string, taskId: string) {
   return { where: { id: taskId, userId } };
 }
 
-/** 4. This user's task for one animation — the admission pre-read. */
+/** 4. This user's task for one (animation, format) — the admission pre-read. */
 export function ownedExportTaskByAnimationArgs(
   userId: string,
   animationId: string,
+  format: ExportFormat,
 ) {
-  return { where: { animationId, userId } };
+  return { where: { animationId, userId, format } };
 }
 
 /**
@@ -118,13 +119,17 @@ export interface ExportTaskUpsertInput {
 /**
  * 6. The one write path for the `submit` event (C-64).
  *
- * First export and manual re-export are the same operation: C-02 allows at
- * most one task per animation, so both are an upsert on `animationId`, and the
- * `update` branch resets exactly the seven fields C-64 enumerates. Leaving any
- * of them behind is a real defect — a stale `attemptCount` would exhaust the
- * retries on the first failure of the *new* run, and a stale `failureReason`
- * or `artifactExpiresAt` would keep the old failure/expiry text on screen
- * while the task sits in `queued`.
+ * First export and manual re-export are the same operation: there is at most
+ * one task per (animation, format) — the composite unique index — so both are
+ * an upsert on `animationId_format`, each format keeps its own row and
+ * history, and the `update` branch resets exactly the seven fields C-64
+ * enumerates. Leaving any of them behind is a real defect — a stale
+ * `attemptCount` would exhaust the retries on the first failure of the *new*
+ * run, and a stale `failureReason` or `artifactExpiresAt` would keep the old
+ * failure/expiry text on screen while the task sits in `queued`.
+ *
+ * `userId` rides along in the `where` (Prisma's extended where-unique) so this
+ * write path carries the ownership constraint like every other builder here.
  *
  * `runEpoch` increments here and is what makes a superseded job abandon its
  * run instead of writing over the new one (C-65).
@@ -135,7 +140,7 @@ export function ownedExportTaskUpsertArgs({
   format,
 }: ExportTaskUpsertInput) {
   return {
-    where: { animationId, userId },
+    where: { animationId_format: { animationId, format }, userId },
     create: {
       userId,
       animationId,

@@ -378,11 +378,14 @@ describe("AiAnimationPage export controls", () => {
       extraText: null,
     },
     {
+      // Tasks are per (animation, format) now: the MP4 task shows in the
+      // history with its download, while the submit row follows the *selected*
+      // format — WEBM by default, which has no task yet.
       name: "a ready MP4 export",
       task: exportTask({ format: EXPORT_FORMATS.mp4 }),
       status: /Ready/,
       offersDownload: true,
-      submitLabel: "Export again",
+      submitLabel: "Export video",
       extraText: null,
     },
     {

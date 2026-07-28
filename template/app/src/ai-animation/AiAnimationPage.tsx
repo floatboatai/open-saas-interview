@@ -208,10 +208,10 @@ export function AiAnimationPage() {
                 </div>
                 <AnimationExportControls
                   animationId={animation.id}
-                  task={
-                    exportTasks?.find(
+                  tasks={
+                    exportTasks?.filter(
                       (task) => task.animationId === animation.id,
-                    ) ?? null
+                    ) ?? []
                   }
                   onSubmitted={refetchExportTasks}
                 />
@@ -268,44 +268,35 @@ const EXPORT_STATUS_LABELS: ReadonlyMap<string, string> = new Map(
 /**
  * The export controls for one animation (C-46, C-63).
  *
- * Everything shown here is derived from the polled task row plus the two pure
- * predicates: `canRequestExport` decides whether a (re-)submit is offered and
- * `isArtifactDownloadable` whether a download is. Neither is re-implemented
- * here — an expired-but-successful task is exactly "succeeded and not
- * downloadable", which is what produces the "start it again" wording below.
+ * Each format keeps its own task row, so the submit row follows the *selected*
+ * format's task, and every existing task is listed underneath as the export
+ * history. Everything shown is derived from the polled task rows plus the two
+ * pure predicates: `canRequestExport` decides whether a (re-)submit is offered
+ * and `isArtifactDownloadable` whether a download is. Neither is
+ * re-implemented here — an expired-but-successful task is exactly "succeeded
+ * and not downloadable", which is what produces the "start it again" wording
+ * below.
  */
 function AnimationExportControls({
   animationId,
-  task,
+  tasks,
   onSubmitted,
 }: {
   animationId: string;
-  task: ExportTaskSummary | null;
+  tasks: ExportTaskSummary[];
   onSubmitted: () => void;
 }) {
   const [format, setFormat] = useState<ExportFormat>(EXPORT_FORMAT_OPTIONS[0]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [isDownloading, setIsDownloading] = useState<boolean>(false);
 
   // Re-evaluated on every render, and the poll re-renders this component, so
   // an artifact that expires between two polls stops being offered.
   const now = new Date();
-  const canSubmit = canRequestExport({ task, now });
-  const downloadable = isArtifactDownloadable({ task, now });
-  const taskFormat =
-    task !== null && isExportFormat(task.format) ? task.format : null;
-  const hasExpired =
-    task !== null && task.status === EXPORT_STATUS.succeeded && !downloadable;
-  const hasFailed = task !== null && task.status === EXPORT_STATUS.failed;
+  // A lookup keyed by format, not a comparison chain (C-58).
+  const tasksByFormat = new Map(tasks.map((task) => [task.format, task]));
+  const selectedTask = tasksByFormat.get(format) ?? null;
+  const canSubmit = canRequestExport({ task: selectedTask, now });
   const selectId = `export-format-${animationId}`;
-
-  const reportError = (err: unknown) => {
-    toast({
-      title: "Error",
-      description: err instanceof Error ? err.message : "Something went wrong",
-      variant: "destructive",
-    });
-  };
 
   const handleExport = async () => {
     try {
@@ -313,60 +304,122 @@ function AnimationExportControls({
       await requestVideoExport({ animationId, format });
       onSubmitted();
     } catch (err) {
-      reportError(err);
+      toast({
+        title: "Error",
+        description:
+          err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <Label htmlFor={selectId} className="text-muted-foreground text-xs">
+          Video format
+        </Label>
+        <div className="relative">
+          <select
+            id={selectId}
+            value={format}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (isExportFormat(value)) {
+                setFormat(value);
+              }
+            }}
+            className="border-input bg-background focus-visible:ring-ring h-8 appearance-none rounded-md border py-1 pl-2 pr-7 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1"
+          >
+            {EXPORT_FORMAT_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
+        </div>
+
+        {selectedTask === null && (
+          <span className="text-muted-foreground text-xs">
+            {NOT_EXPORTED_LABEL}
+          </span>
+        )}
+
+        {canSubmit && (
+          <Button size="sm" disabled={isSubmitting} onClick={handleExport}>
+            {isSubmitting ? (
+              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+            ) : (
+              <Video className="mr-1 h-4 w-4" />
+            )}
+            {selectedTask === null ? "Export video" : "Export again"}
+          </Button>
+        )}
+      </div>
+
+      {tasks.length > 0 && (
+        <ul className="space-y-1">
+          {tasks.map((task) => (
+            <ExportHistoryRow key={task.id} task={task} now={now} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One line of the export history: this format's status, and whatever follow-up
+ * the status allows (download, expiry note, failure reason).
+ */
+function ExportHistoryRow({
+  task,
+  now,
+}: {
+  task: ExportTaskSummary;
+  now: Date;
+}) {
+  const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+  const downloadable = isArtifactDownloadable({ task, now });
+  const taskFormat = isExportFormat(task.format) ? task.format : null;
+  const hasExpired = task.status === EXPORT_STATUS.succeeded && !downloadable;
+  const hasFailed = task.status === EXPORT_STATUS.failed;
+
   const handleDownload = async () => {
-    if (task === null || taskFormat === null) {
+    if (taskFormat === null) {
       return;
     }
     try {
       setIsDownloading(true);
       await downloadVideoExport({ taskId: task.id, format: taskFormat });
     } catch (err) {
-      reportError(err);
+      toast({
+        title: "Error",
+        description:
+          err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
     } finally {
       setIsDownloading(false);
     }
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <Label htmlFor={selectId} className="text-muted-foreground text-xs">
-        Video format
-      </Label>
-      <div className="relative">
-        <select
-          id={selectId}
-          value={format}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (isExportFormat(value)) {
-              setFormat(value);
-            }
-          }}
-          className="border-input bg-background focus-visible:ring-ring h-8 appearance-none rounded-md border py-1 pl-2 pr-7 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1"
-        >
-          {EXPORT_FORMAT_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option.toUpperCase()}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
-      </div>
-
+    <li className="flex flex-wrap items-center gap-3">
+      <span className="text-foreground w-12 text-xs font-medium">
+        {task.format.toUpperCase()}
+      </span>
       <span className="text-muted-foreground text-xs">
-        {task === null
-          ? NOT_EXPORTED_LABEL
-          : (EXPORT_STATUS_LABELS.get(task.status) ?? NOT_EXPORTED_LABEL)}
-        {taskFormat !== null && ` · ${taskFormat.toUpperCase()}`}
+        {EXPORT_STATUS_LABELS.get(task.status) ?? NOT_EXPORTED_LABEL}
+        {" · "}
+        {new Date(task.updatedAt).toLocaleString()}
       </span>
 
-      {downloadable && task !== null && taskFormat !== null && (
+      {downloadable && taskFormat !== null && (
         <Button
           variant="outline"
           size="sm"
@@ -389,17 +442,6 @@ function AnimationExportControls({
           {task.failureReason ?? "The export failed."}
         </span>
       )}
-
-      {canSubmit && (
-        <Button size="sm" disabled={isSubmitting} onClick={handleExport}>
-          {isSubmitting ? (
-            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-          ) : (
-            <Video className="mr-1 h-4 w-4" />
-          )}
-          {task === null ? "Export video" : "Export again"}
-        </Button>
-      )}
-    </div>
+    </li>
   );
 }

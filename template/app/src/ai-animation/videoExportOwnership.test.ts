@@ -40,7 +40,7 @@ const BUILDERS: readonly { name: string; args: { where: unknown } }[] = [
   { name: "ownedExportTaskArgs", args: ownedExportTaskArgs(USER, TASK) },
   {
     name: "ownedExportTaskByAnimationArgs",
-    args: ownedExportTaskByAnimationArgs(USER, ANIMATION),
+    args: ownedExportTaskByAnimationArgs(USER, ANIMATION, EXPORT_FORMATS.webm),
   },
   { name: "ownedInFlightTasksArgs", args: ownedInFlightTasksArgs(USER) },
   {
@@ -160,8 +160,14 @@ describe("ownedExportTaskUpsertArgs", () => {
     now: NOW,
   });
 
-  it("keys the upsert on the animation, per C-02's unique index", () => {
-    expect(args.where).toEqual({ animationId: ANIMATION, userId: USER });
+  it("keys the upsert on the (animation, format) composite unique index", () => {
+    expect(args.where).toEqual({
+      animationId_format: {
+        animationId: ANIMATION,
+        format: EXPORT_FORMATS.mp4,
+      },
+      userId: USER,
+    });
   });
 
   it("creates a queued task with a clean slate", () => {

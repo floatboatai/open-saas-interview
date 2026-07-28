@@ -115,8 +115,8 @@ export const generateHtmlAnimation: GenerateHtmlAnimation<
  *
  * This handler only validates, writes the task row and posts the job — all
  * rendering happens in the background worker. Both the first export and a
- * manual re-export take the same upsert path, because an animation may have at
- * most one task row.
+ * manual re-export take the same upsert path, because an (animation, format)
+ * pair may have at most one task row; different formats keep separate rows.
  */
 export const requestVideoExport: RequestVideoExport<
   RequestVideoExportInput,
@@ -144,7 +144,7 @@ export const requestVideoExport: RequestVideoExport<
 
   const now = new Date();
   const existingTask = await context.entities.VideoExportTask.findFirst(
-    ownedExportTaskByAnimationArgs(userId, animationId),
+    ownedExportTaskByAnimationArgs(userId, animationId, format),
   );
   // Staleness is decided here, row by row, rather than as a time comparison in
   // the `where` clause — that would be a second implementation of the same
@@ -177,9 +177,9 @@ export const requestVideoExport: RequestVideoExport<
     );
   } catch (error) {
     // The admission check above reads a snapshot, so two requests for the same
-    // animation can both pass it; the unique index on `animationId` is the
-    // final arbiter and the loser gets the same rejection it would have got
-    // had it arrived a moment later.
+    // (animation, format) can both pass it; the composite unique index on
+    // (animationId, format) is the final arbiter and the loser gets the same
+    // rejection it would have got had it arrived a moment later.
     if (isDuplicateTaskConflict(error)) {
       throw new HttpError(
         EXPORT_REJECTION_STATUS[EXPORT_REJECTION.duplicateInFlight],

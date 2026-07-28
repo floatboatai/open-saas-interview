@@ -40,11 +40,12 @@ model HtmlAnimation {
   prompt                    String
   html                      String
 
-  videoExportTask           VideoExportTask?
+  videoExportTasks          VideoExportTask[]
 }
 
-/// At most one export task per animation: `animationId` is unique, so a repeat
-/// export reuses the same row (see the reset field list in the design doc).
+/// At most one export task per (animation, format): the composite unique below
+/// makes a repeat export of the same format reuse its row, while each format
+/// keeps its own task and history (see the reset field list in the design doc).
 /// The rendered video itself is never stored here — it lives in an in-process
 /// artifact store, and `videoBytes` records only its length.
 model VideoExportTask {
@@ -56,7 +57,7 @@ model VideoExportTask {
   userId                    String
 
   animation                 HtmlAnimation   @relation(fields: [animationId], references: [id], onDelete: Cascade)
-  animationId               String          @unique
+  animationId               String
 
   status                    String
   format                    String
@@ -68,6 +69,8 @@ model VideoExportTask {
   /// Fencing token: incremented on every re-submit so that a job run started
   /// under an older epoch abandons instead of overwriting the newer task.
   runEpoch                  Int             @default(0)
+
+  @@unique([animationId, format])
 }
 
 model GptResponse {
