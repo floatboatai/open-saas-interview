@@ -1,35 +1,32 @@
 import { fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import {
-  generateHtmlAnimation,
-  getHtmlAnimations,
-} from "wasp/client/operations";
+import { getHtmlAnimations } from "wasp/client/operations";
 import { mockServer, renderInContext } from "wasp/client/test";
 import type { HtmlAnimation } from "wasp/entities";
 import { demoNavigationitems } from "../client/components/NavBar/constants";
 import { Toaster } from "../client/components/ui/toaster";
 import { userMenuItems } from "../user/constants";
 import { AiAnimationPage } from "./AiAnimationPage";
+import { requestAnimationGeneration } from "./generationRequest";
 import { PREVIEW_CSP } from "./previewDocument";
 
 /**
  * Client-side behaviour of the AI animation page.
  *
  * `mockServer()` intercepts the *query* at the HTTP layer, which is the only
- * query mocking Wasp ships. Wasp has no action mock, so the action module is
- * replaced with a spy: the page's job here is to render what the action
- * returns and to react to how it fails, not to exercise the RPC transport.
+ * query mocking Wasp ships. Wasp has no action mock, so the generation
+ * request module is replaced with a spy: the page's job here is to render
+ * what the generation returns and to react to how it fails, not to exercise
+ * the RPC transport.
  *
  * Mutation check: injected into `AiAnimationPage.tsx`, one defect at a time, by
  * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
  * restores the file and re-verifies green after each injection.
  */
 
-vi.mock("wasp/client/operations", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("wasp/client/operations")>();
-  return { ...actual, generateHtmlAnimation: vi.fn() };
-});
+vi.mock("./generationRequest", () => ({
+  requestAnimationGeneration: vi.fn(),
+}));
 
 const { mockQuery } = mockServer();
 
@@ -103,7 +100,7 @@ async function generate(
 
 describe("AiAnimationPage preview isolation", () => {
   it("renders the generated document in a script-only sandboxed frame", async () => {
-    vi.mocked(generateHtmlAnimation).mockResolvedValue(GENERATED_HTML);
+    vi.mocked(requestAnimationGeneration).mockResolvedValue(GENERATED_HTML);
     mockQuery(getHtmlAnimations, []);
 
     const result = renderPage();
@@ -121,7 +118,7 @@ describe("AiAnimationPage preview isolation", () => {
   });
 
   it("injects the CSP before any resource element in the previewed document", async () => {
-    vi.mocked(generateHtmlAnimation).mockResolvedValue(GENERATED_HTML);
+    vi.mocked(requestAnimationGeneration).mockResolvedValue(GENERATED_HTML);
     mockQuery(getHtmlAnimations, []);
 
     const result = renderPage();
@@ -157,7 +154,7 @@ describe("AiAnimationPage preview isolation", () => {
 
 describe("AiAnimationPage error handling", () => {
   it("points an out-of-credits user at the pricing page", async () => {
-    vi.mocked(generateHtmlAnimation).mockRejectedValue(
+    vi.mocked(requestAnimationGeneration).mockRejectedValue(
       Object.assign(
         new Error("User has no subscription and is out of credits"),
         {
@@ -178,7 +175,7 @@ describe("AiAnimationPage error handling", () => {
   });
 
   it("surfaces any other failure without pointing at pricing", async () => {
-    vi.mocked(generateHtmlAnimation).mockRejectedValue(
+    vi.mocked(requestAnimationGeneration).mockRejectedValue(
       Object.assign(new Error("The model did not return an HTML document"), {
         statusCode: 500,
       }),
@@ -200,7 +197,7 @@ describe("AiAnimationPage error handling", () => {
 
 describe("AiAnimationPage history", () => {
   it("lists the user's saved animations", async () => {
-    vi.mocked(generateHtmlAnimation).mockResolvedValue(GENERATED_HTML);
+    vi.mocked(requestAnimationGeneration).mockResolvedValue(GENERATED_HTML);
     mockQuery(getHtmlAnimations, [
       animation({ id: "a", prompt: "a bouncing ball" }),
       animation({ id: "b", prompt: "a spinning cube" }),
@@ -213,7 +210,9 @@ describe("AiAnimationPage history", () => {
   });
 
   it("replays a saved animation through the same isolated preview", async () => {
-    vi.mocked(generateHtmlAnimation).mockResolvedValue("<html>other</html>");
+    vi.mocked(requestAnimationGeneration).mockResolvedValue(
+      "<html>other</html>",
+    );
     mockQuery(getHtmlAnimations, [
       animation({ id: "a", prompt: "a bouncing ball" }),
     ]);

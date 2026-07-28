@@ -1,10 +1,6 @@
 import { ArrowRight, Loader2, Play } from "lucide-react";
 import { useState } from "react";
-import {
-  generateHtmlAnimation,
-  getHtmlAnimations,
-  useQuery,
-} from "wasp/client/operations";
+import { getHtmlAnimations, useQuery } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 import { Button } from "../client/components/ui/button";
 import {
@@ -18,6 +14,7 @@ import { Textarea } from "../client/components/ui/textarea";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { PROMPT_MAX_LENGTH } from "./constants";
+import { requestAnimationGeneration } from "./generationRequest";
 import { buildPreviewDocument } from "./previewDocument";
 
 export function AiAnimationPage() {
@@ -29,12 +26,16 @@ export function AiAnimationPage() {
     data: animations,
     isLoading: areAnimationsLoading,
     error: animationsError,
+    refetch: refetchAnimations,
   } = useQuery(getHtmlAnimations);
 
   const handleGenerate = async () => {
     try {
       setIsGenerating(true);
-      setHtml(await generateHtmlAnimation({ prompt }));
+      setHtml(await requestAnimationGeneration({ prompt }));
+      // Bypassing the generated action wrapper (see generationRequest.ts)
+      // also bypasses Wasp's entity-based query invalidation.
+      await refetchAnimations();
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err

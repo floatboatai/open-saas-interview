@@ -16,3 +16,10 @@ export const PROMPT_MAX_LENGTH = 1000;
 
 /** Maximum accepted UTF-8 byte length of a generated HTML document. */
 export const HTML_MAX_BYTES = 100000;
+
+/**
+ * Client-side timeout for the generation request. Wasp's generated operation
+ * wrappers inherit ky's 10-second default timeout, which LLM generation
+ * routinely exceeds; the request must outlive the model call.
+ */
+export const GENERATION_TIMEOUT_MS = 300000;
