@@ -22,4 +22,4 @@ export const HTML_MAX_BYTES = 100000;
  * wrappers inherit ky's 10-second default timeout, which LLM generation
  * routinely exceeds; the request must outlive the model call.
  */
-export const GENERATION_TIMEOUT_MS = 300000;
+export const GENERATION_TIMEOUT_MS = 1800000;
