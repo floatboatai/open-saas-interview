@@ -1,6 +1,6 @@
 --- template/app/README.md
 +++ opensaas-sh/app/README.md
-@@ -1,12 +1,27 @@
+@@ -1,9 +1,18 @@
 -# <YOUR_APP_NAME>
 +# opensaas.sh (demo) app
  
@@ -21,12 +21,16 @@
  ### Running locally
  
  - Make sure you have the `.env.client` and `.env.server` files with correct dev values in the root of the project.
- - Run the database with `wasp start db` and leave it running.
+@@ -11,6 +20,12 @@
  - Run `wasp start` and leave it running.
  - [OPTIONAL]: If this is the first time starting the app, or you've just made changes to your entities/prisma schema, also run `wasp db migrate-dev`.
-+
+ 
 +## Deployment
 +
 +This app is deployed to fly.io, Wasp org, via `wasp deploy fly deploy`.
 +
 +You can run `npm run deploy` to deploy it via `wasp deploy fly deploy` with required client side env vars correctly set.
++
+ ### Exporting animations to video
+ 
+ The AI animation page can export an animation to MP4 or WebM. The export job

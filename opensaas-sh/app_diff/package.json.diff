@@ -1,6 +1,6 @@
 --- template/app/package.json
 +++ opensaas-sh/app/package.json
-@@ -5,14 +5,19 @@
+@@ -5,6 +5,13 @@
      ".wasp/out/*",
      ".wasp/out/sdk/wasp"
    ],
@@ -14,7 +14,8 @@
    "dependencies": {
      "@aws-sdk/client-s3": "^3.523.0",
      "@aws-sdk/s3-presigned-post": "^3.750.0",
-     "@aws-sdk/s3-request-presigner": "^3.523.0",
+@@ -12,8 +19,6 @@
+     "@ffmpeg-installer/ffmpeg": "1.1.0",
      "@google-analytics/data": "4.1.0",
      "@hookform/resolvers": "^5.1.1",
 -    "@lemonsqueezy/lemonsqueezy.js": "^3.2.0",
@@ -22,7 +23,7 @@
      "@radix-ui/react-accordion": "^1.2.11",
      "@radix-ui/react-avatar": "^1.1.10",
      "@radix-ui/react-checkbox": "^1.3.2",
-@@ -39,6 +44,7 @@
+@@ -41,6 +46,7 @@
      "react-apexcharts": "2.1.0",
      "react-dom": "^19.2.1",
      "react-hook-form": "^7.60.0",

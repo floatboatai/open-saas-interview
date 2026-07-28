@@ -1,6 +1,18 @@
-import { ArrowRight, Loader2, Play } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronDown,
+  Download,
+  Loader2,
+  Play,
+  Video,
+} from "lucide-react";
 import { useState } from "react";
-import { getHtmlAnimations, useQuery } from "wasp/client/operations";
+import {
+  getHtmlAnimations,
+  getVideoExportTasks,
+  requestVideoExport,
+  useQuery,
+} from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 import { Button } from "../client/components/ui/button";
 import {
@@ -16,6 +28,20 @@ import { toast } from "../client/hooks/use-toast";
 import { PROMPT_MAX_LENGTH } from "./constants";
 import { requestAnimationGeneration } from "./generationRequest";
 import { buildPreviewDocument } from "./previewDocument";
+import { isArtifactDownloadable } from "./videoArtifact";
+import { downloadVideoExport } from "./videoDownloadRequest";
+import { EXPORT_POLL_INTERVAL_MS } from "./videoExportConstants";
+import {
+  EXPORT_FORMATS,
+  isExportFormat,
+  type ExportFormat,
+} from "./videoExportFormat";
+import type { ExportTaskSummary } from "./videoExportOwnership";
+import {
+  canRequestExport,
+  EXPORT_STATUS,
+  type ExportStatus,
+} from "./videoExportStatus";
 
 export function AiAnimationPage() {
   const [prompt, setPrompt] = useState<string>("");
@@ -28,6 +54,14 @@ export function AiAnimationPage() {
     error: animationsError,
     refetch: refetchAnimations,
   } = useQuery(getHtmlAnimations);
+
+  // Export progress is server-driven, so the list polls (C-47). The interval
+  // is the imported constant, never a literal written here.
+  const { data: exportTasks, refetch: refetchExportTasks } = useQuery(
+    getVideoExportTasks,
+    undefined,
+    { refetchInterval: EXPORT_POLL_INTERVAL_MS },
+  );
 
   const handleGenerate = async () => {
     try {
@@ -152,24 +186,35 @@ export function AiAnimationPage() {
             {animations?.map((animation) => (
               <div
                 key={animation.id}
-                className="flex items-center justify-between gap-4 border-b pb-3 last:border-b-0"
+                className="space-y-3 border-b pb-3 last:border-b-0"
               >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {animation.prompt}
-                  </p>
-                  <p className="text-muted-foreground text-xs">
-                    {new Date(animation.createdAt).toLocaleString()}
-                  </p>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {animation.prompt}
+                    </p>
+                    <p className="text-muted-foreground text-xs">
+                      {new Date(animation.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setHtml(animation.html)}
+                  >
+                    <Play className="mr-1 h-4 w-4" />
+                    Replay
+                  </Button>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setHtml(animation.html)}
-                >
-                  <Play className="mr-1 h-4 w-4" />
-                  Replay
-                </Button>
+                <AnimationExportControls
+                  animationId={animation.id}
+                  task={
+                    exportTasks?.find(
+                      (task) => task.animationId === animation.id,
+                    ) ?? null
+                  }
+                  onSubmitted={refetchExportTasks}
+                />
               </div>
             ))}
           </CardContent>
@@ -195,5 +240,166 @@ function AnimationPreview({ html, title }: { html: string; title: string }) {
       srcDoc={buildPreviewDocument(html)}
       className="bg-background h-[480px] w-full rounded-md border"
     />
+  );
+}
+
+/** The offered formats are exactly C-56's canonical set, never a copy of it. */
+const EXPORT_FORMAT_OPTIONS: readonly ExportFormat[] =
+  Object.values(EXPORT_FORMATS);
+
+const NOT_EXPORTED_LABEL = "Not exported";
+
+/**
+ * User-facing wording for the four persisted statuses (C-04). The mapped type
+ * makes a missing status a compile error; the lookup goes through a Map so a
+ * status string coming off the wire needs no cast to be read safely.
+ */
+const EXPORT_STATUS_LABEL: { readonly [K in ExportStatus]: string } = {
+  [EXPORT_STATUS.queued]: "Queued",
+  [EXPORT_STATUS.processing]: "Rendering…",
+  [EXPORT_STATUS.succeeded]: "Ready",
+  [EXPORT_STATUS.failed]: "Failed",
+};
+
+const EXPORT_STATUS_LABELS: ReadonlyMap<string, string> = new Map(
+  Object.entries(EXPORT_STATUS_LABEL),
+);
+
+/**
+ * The export controls for one animation (C-46, C-63).
+ *
+ * Everything shown here is derived from the polled task row plus the two pure
+ * predicates: `canRequestExport` decides whether a (re-)submit is offered and
+ * `isArtifactDownloadable` whether a download is. Neither is re-implemented
+ * here — an expired-but-successful task is exactly "succeeded and not
+ * downloadable", which is what produces the "start it again" wording below.
+ */
+function AnimationExportControls({
+  animationId,
+  task,
+  onSubmitted,
+}: {
+  animationId: string;
+  task: ExportTaskSummary | null;
+  onSubmitted: () => void;
+}) {
+  const [format, setFormat] = useState<ExportFormat>(EXPORT_FORMAT_OPTIONS[0]);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+  // Re-evaluated on every render, and the poll re-renders this component, so
+  // an artifact that expires between two polls stops being offered.
+  const now = new Date();
+  const canSubmit = canRequestExport({ task, now });
+  const downloadable = isArtifactDownloadable({ task, now });
+  const taskFormat =
+    task !== null && isExportFormat(task.format) ? task.format : null;
+  const hasExpired =
+    task !== null && task.status === EXPORT_STATUS.succeeded && !downloadable;
+  const hasFailed = task !== null && task.status === EXPORT_STATUS.failed;
+  const selectId = `export-format-${animationId}`;
+
+  const reportError = (err: unknown) => {
+    toast({
+      title: "Error",
+      description: err instanceof Error ? err.message : "Something went wrong",
+      variant: "destructive",
+    });
+  };
+
+  const handleExport = async () => {
+    try {
+      setIsSubmitting(true);
+      await requestVideoExport({ animationId, format });
+      onSubmitted();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (task === null || taskFormat === null) {
+      return;
+    }
+    try {
+      setIsDownloading(true);
+      await downloadVideoExport({ taskId: task.id, format: taskFormat });
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Label htmlFor={selectId} className="text-muted-foreground text-xs">
+        Video format
+      </Label>
+      <div className="relative">
+        <select
+          id={selectId}
+          value={format}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (isExportFormat(value)) {
+              setFormat(value);
+            }
+          }}
+          className="border-input bg-background focus-visible:ring-ring h-8 appearance-none rounded-md border py-1 pl-2 pr-7 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1"
+        >
+          {EXPORT_FORMAT_OPTIONS.map((option) => (
+            <option key={option} value={option}>
+              {option.toUpperCase()}
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
+      </div>
+
+      <span className="text-muted-foreground text-xs">
+        {task === null
+          ? NOT_EXPORTED_LABEL
+          : (EXPORT_STATUS_LABELS.get(task.status) ?? NOT_EXPORTED_LABEL)}
+        {taskFormat !== null && ` · ${taskFormat.toUpperCase()}`}
+      </span>
+
+      {downloadable && task !== null && taskFormat !== null && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={isDownloading}
+          onClick={handleDownload}
+        >
+          <Download className="mr-1 h-4 w-4" />
+          Download
+        </Button>
+      )}
+
+      {hasExpired && (
+        <span className="text-muted-foreground text-xs">
+          This export has expired — you can start it again.
+        </span>
+      )}
+
+      {hasFailed && (
+        <span className="text-destructive text-xs">
+          {task.failureReason ?? "The export failed."}
+        </span>
+      )}
+
+      {canSubmit && (
+        <Button size="sm" disabled={isSubmitting} onClick={handleExport}>
+          {isSubmitting ? (
+            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+          ) : (
+            <Video className="mr-1 h-4 w-4" />
+          )}
+          {task === null ? "Export video" : "Export again"}
+        </Button>
+      )}
+    </div>
   );
 }
