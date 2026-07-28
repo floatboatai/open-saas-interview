@@ -63,8 +63,8 @@ describe("generateHtmlAnimationInputSchema", () => {
 
 describe("canonical constants", () => {
   it("pins the values the design fixes", () => {
-    expect(ANIMATION_MODEL).toBe("glm-5.2");
-    expect(ANIMATION_API_BASE_URL).toBe("https://open.bigmodel.cn/api/paas/v4");
+    expect(ANIMATION_MODEL).toBe("kimi-k2.6");
+    expect(ANIMATION_API_BASE_URL).toBe("https://api.moonshot.cn/v1");
     expect(PROMPT_MAX_LENGTH).toBe(1000);
     expect(HTML_MAX_BYTES).toBe(100000);
   });

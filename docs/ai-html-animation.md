@@ -685,7 +685,7 @@ for f in \
 - **C-02**：`generateHtmlAnimation` 的入参**必须**经 `ensureArgsSchemaOrThrowHttpError`（`src/server/validation.ts`）以 zod schema `{ prompt: z.string().min(1).max(PROMPT_MAX_LENGTH) }` 校验，校验失败按其现有语义抛 `HttpError(400)`。该 schema **必须**以具名导出 `generateHtmlAnimationInputSchema` 定义于独立模块 `src/ai-animation/inputSchema.ts`（模块约束见 C-24），action **必须** import 之，**禁止**在 action 内就地内联构造 schema。
 - **C-03**：`PROMPT_MAX_LENGTH` 的规范取值为 `1000`（字符），定义于 `src/ai-animation/constants.ts`。
 - **C-04**：LLM 调用**必须**经 feature 内薄适配器，使用模板既有 `openai` SDK 的 `chat.completions.create`；**禁止**在业务代码（action）中直接构造 SDK 客户端或出现按 provider 分支的 `if`。
-- **C-05**：默认模型常量 `ANIMATION_MODEL` 的规范取值为 `"glm-5.2"`，定义于 `src/ai-animation/constants.ts`，且**必须**是唯一切换点（单一常量）；LLM 经 OpenAI 兼容接口调用，base URL 常量 `ANIMATION_API_BASE_URL` 的规范取值为 `"https://open.bigmodel.cn/api/paas/v4"`，同定义于 `src/ai-animation/constants.ts`。（原取值 `"gpt-4o"`/官方 OpenAI 端点，2026-07-28 按人工指令切换为智谱 GLM。）
+- **C-05**：默认模型常量 `ANIMATION_MODEL` 的规范取值为 `"kimi-k2.6"`，定义于 `src/ai-animation/constants.ts`，且**必须**是唯一切换点（单一常量）；LLM 经 OpenAI 兼容接口调用，base URL 常量 `ANIMATION_API_BASE_URL` 的规范取值为 `"https://api.moonshot.cn/v1"`，同定义于 `src/ai-animation/constants.ts`。（原取值 `"gpt-4o"`/官方 OpenAI 端点；2026-07-28 按人工指令先切智谱 GLM，同日因账户余额不足再切 Moonshot Kimi。）
 - **C-06**：系统提示词**必须**要求模型仅返回单个自包含 HTML 文档：仅内联 CSS/JS、**禁止**引用任何外部网络资源（无外链 `<script src>`/`<link>`/远程字体/图片 URL/`fetch`）。该提示词**必须**以具名导出 `ANIMATION_SYSTEM_PROMPT` 定义于独立模块 `src/ai-animation/prompt.ts`（模块约束见 C-24），适配器（C-04）**必须** import 之，**禁止**在适配器或 action 内就地内联该文本字面量。
 - **C-07**：LLM 原始输出**必须**经 `htmlDocument.ts`（模块约束见 C-24）中的纯函数去除可能的 markdown 代码围栏；该去围栏结果是 C-35 规范化、C-36 判定与 C-37 落库的共同输入。
 - **C-08**：当 chat completion 的 `finish_reason === "length"`（输出被截断）时**必须**按生成失败处理（失败语义见 C-36）。

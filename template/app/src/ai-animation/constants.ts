@@ -6,10 +6,10 @@
  */
 
 /** The only LLM model used to generate animations. Single switching point. */
-export const ANIMATION_MODEL = "glm-5.2";
+export const ANIMATION_MODEL = "kimi-k2.6";
 
 /** OpenAI-compatible API endpoint the animation LLM adapter talks to. */
-export const ANIMATION_API_BASE_URL = "https://open.bigmodel.cn/api/paas/v4";
+export const ANIMATION_API_BASE_URL = "https://api.moonshot.cn/v1";
 
 /** Maximum accepted length of a user prompt. */
 export const PROMPT_MAX_LENGTH = 1000;
