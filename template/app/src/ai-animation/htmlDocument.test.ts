@@ -11,10 +11,11 @@ import {
 } from "./htmlDocument";
 import { PREVIEW_CSP } from "./previewDocument";
 import {
-  fencedArb,
-  htmlDocumentArb,
+  COMPLETION_GROUPS,
+  FENCED_COMPLETIONS,
+  HTML_DOCUMENTS,
   NUM_RUNS,
-  rawCompletionArb,
+  preservesAbsenceOfCsp,
   SEED,
 } from "./testFixtures";
 
@@ -26,16 +27,16 @@ import {
  * `numRuns`, so a failure reproduces exactly and fast-check prints the shrunk
  * counterexample.
  *
- * Mutation check (performed manually, round 1):
- *   - `stripCodeFence`: returning `body.trim()` instead of `body.slice(...)`
- *     -> the fidelity property stays green but the round-trip property goes
- *     red; returning `raw.replace(/```/g, "")` -> the fidelity property goes
- *     red with a shrunk counterexample. Restored afterwards.
- *   - `isHtmlDocument`: dropping the `startsWith("<html")` branch -> the
- *     "<html> without a doctype" row goes red. Restored afterwards.
- *   - `exceedsHtmlByteLimit`: `>` -> `>=` -> the "exactly at the limit" row
- *     goes red. Restored afterwards.
+ * Mutation check: injected into `htmlDocument.ts`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
+const htmlDocumentArb = fc.constantFrom(...HTML_DOCUMENTS);
+const fencedArb = fc.constantFrom(...FENCED_COMPLETIONS);
+const rawCompletionArb: fc.Arbitrary<string> = fc.oneof(
+  ...COMPLETION_GROUPS.map((group) => fc.constantFrom(...group)),
+);
+
 // ---------------------------------------------------------------------------
 // Oracles. Each one is checked against a deliberately corrupted value below
 // ("oracle positive control") so a vacuously-true oracle cannot pass silently.
@@ -44,13 +45,6 @@ import {
 /** C-37 fidelity: the de-fenced text is always a contiguous slice of the input. */
 function isContiguousSubstringOf(input: string, output: string): boolean {
   return input.includes(output);
-}
-
-/** C-31 (persistence side): de-fencing never introduces CSP text. */
-function preservesAbsenceOfCsp(input: string, output: string): boolean {
-  return input.includes("Content-Security-Policy")
-    ? true
-    : !output.includes("Content-Security-Policy");
 }
 
 describe("oracle positive controls", () => {

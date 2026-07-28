@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+/// <reference lib="dom.iterable" />
 /// <reference types="vite/client" />
 
 // This is needed to properly support Vitest testing with jest-dom matchers.

@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { buildPreviewDocument, PREVIEW_CSP } from "./previewDocument";
-import { htmlDocumentArb, NUM_RUNS, SEED } from "./testFixtures";
+import { HTML_DOCUMENTS, NUM_RUNS, SEED } from "./testFixtures";
 
 /**
  * `buildPreviewDocument` is a document transformation, so this suite is
@@ -12,19 +12,12 @@ import { htmlDocumentArb, NUM_RUNS, SEED } from "./testFixtures";
  * Determinism: pinned `SEED` and fixed `NUM_RUNS`; a failure prints the shrunk
  * counterexample.
  *
- * Mutation check (performed manually, round 1):
- *   - replacing the DOM insertion with the naive
- *     `html.replace("<head>", '<head><meta http-equiv="...">')` -> the
- *     "<head> mentioned inside a comment" row and the "no <head> element" row
- *     go red (the meta lands inside the comment / is never inserted).
- *   - `parsed.head.insertBefore(meta, parsed.head.firstChild)` ->
- *     `parsed.head.appendChild(meta)` -> the "CSP meta precedes every resource
- *     element" property goes red with a shrunk counterexample containing a
- *     `<style>` in the head.
- *   - dropping `img-src data:` from `PREVIEW_CSP` -> the "exact policy" row
- *     goes red.
- *   All restored afterwards.
+ * Mutation check: injected into `previewDocument.ts`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
+
+const htmlDocumentArb = fc.constantFrom(...HTML_DOCUMENTS);
 
 const RESOURCE_TAGS = ["SCRIPT", "LINK", "IMG", "STYLE"];
 

@@ -19,14 +19,9 @@ import { SubscriptionStatus } from "./plans";
  * `SubscriptionStatus` enum, so adding a status to `plans.ts` without deciding
  * its credit-gating behaviour fails this suite instead of silently defaulting.
  *
- * Mutation check (performed manually, round 1):
- *   - `user.credits > 0` -> `user.credits >= 0` -> the `past_due` / `deleted` /
- *     `null` rows at 0 credits go red.
- *   - dropping `SubscriptionStatus.CancelAtPeriodEnd` from `isUserSubscribed`
- *     -> every `cancel_at_period_end` row goes red.
- *   - `decrement: 1` -> `decrement: 0` in `creditDecrementUpdateArgs` -> the
- *     "decrements by exactly one" row goes red.
- *   All restored afterwards.
+ * Mutation check: injected into `credits.ts` / `plans.ts`, one defect at a
+ * time, by `prompt/output/unit-suite-mutation-proof.sh` (log: same name,
+ * `.log`), which restores the file and re-verifies green after each injection.
  */
 
 type CreditBucket = "empty" | "positive";

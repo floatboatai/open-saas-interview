@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANIMATION_API_BASE_URL,
   ANIMATION_MODEL,
   HTML_MAX_BYTES,
   PROMPT_MAX_LENGTH,
@@ -10,9 +11,9 @@ import { generateHtmlAnimationInputSchema } from "./inputSchema";
  * The input schema is a multi-factor guard, so this suite is boundary-value
  * table driven rather than a list of happy-path examples.
  *
- * Mutation check (performed manually, round 1): changing `.max(PROMPT_MAX_LENGTH)`
- * to `.max(PROMPT_MAX_LENGTH + 1)` turns the "one over the maximum" row red, and
- * changing `.min(1)` to `.min(0)` turns the "empty" row red; both restored.
+ * Mutation check: injected into `inputSchema.ts` / `constants.ts`, one defect
+ * at a time, by `prompt/output/unit-suite-mutation-proof.sh` (log: same name,
+ * `.log`), which restores the file and re-verifies green after each injection.
  */
 describe("generateHtmlAnimationInputSchema", () => {
   const lengthCases: { label: string; length: number; accepted: boolean }[] = [
@@ -62,7 +63,8 @@ describe("generateHtmlAnimationInputSchema", () => {
 
 describe("canonical constants", () => {
   it("pins the values the design fixes", () => {
-    expect(ANIMATION_MODEL).toBe("gpt-4o");
+    expect(ANIMATION_MODEL).toBe("glm-5.2");
+    expect(ANIMATION_API_BASE_URL).toBe("https://open.bigmodel.cn/api/paas/v4");
     expect(PROMPT_MAX_LENGTH).toBe(1000);
     expect(HTML_MAX_BYTES).toBe(100000);
   });

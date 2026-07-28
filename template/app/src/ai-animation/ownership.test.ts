@@ -8,11 +8,9 @@ import { NUM_RUNS, SEED } from "./testFixtures";
  * and another's, so it is checked as an invariant over arbitrary ids rather
  * than with a couple of examples.
  *
- * Mutation check (performed manually, round 1):
- *   - dropping `userId` from the `where` clause -> the "scopes to exactly the
- *     owner" property goes red with a shrunk counterexample.
- *   - `"desc"` -> `"asc"` -> the "newest first" property goes red.
- *   Both restored afterwards.
+ * Mutation check: injected into `ownership.ts`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
 describe("ownedAnimationsQueryArgs", () => {
   it("scopes to exactly the owner and constrains nothing else", () => {

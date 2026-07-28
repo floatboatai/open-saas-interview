@@ -9,9 +9,9 @@ import { ANIMATION_SYSTEM_PROMPT } from "./prompt";
  * external resources. They are not evidence that the generated document loads
  * nothing — that is enforced at render time by the preview CSP.
  *
- * Mutation check (performed manually, round 1): removing the "Never reference
- * external resources." sentence from `prompt.ts` turns the
- * "forbids external resources" row red; restored afterwards.
+ * Mutation check: injected into `prompt.ts`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
 const REQUIRED_INSTRUCTIONS: {
   category: string;

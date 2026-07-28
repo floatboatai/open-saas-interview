@@ -1,9 +1,12 @@
 import OpenAI from "openai";
 import { env } from "wasp/server";
-import { ANIMATION_MODEL } from "./constants";
+import { ANIMATION_API_BASE_URL, ANIMATION_MODEL } from "./constants";
 import { ANIMATION_SYSTEM_PROMPT } from "./prompt";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openAi = new OpenAI({
+  apiKey: env.OPENAI_API_KEY,
+  baseURL: ANIMATION_API_BASE_URL,
+});
 
 export interface AnimationCompletion {
   /** The raw model output, still possibly wrapped in a markdown code fence. */

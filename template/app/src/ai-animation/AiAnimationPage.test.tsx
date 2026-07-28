@@ -20,15 +20,9 @@ import { PREVIEW_CSP } from "./previewDocument";
  * replaced with a spy: the page's job here is to render what the action
  * returns and to react to how it fails, not to exercise the RPC transport.
  *
- * Mutation check (performed manually, round 1):
- *   - `sandbox="allow-scripts"` -> `sandbox="allow-scripts allow-same-origin"`
- *     -> the sandbox token-set row goes red.
- *   - dropping `sandbox` entirely -> the same row goes red.
- *   - `srcDoc={buildPreviewDocument(html)}` -> `srcDoc={html}` -> the
- *     "injects the CSP before any resource element" row goes red.
- *   - `statusCode === 402` -> `statusCode === 403` -> the out-of-credits row
- *     goes red.
- *   All restored afterwards.
+ * Mutation check: injected into `AiAnimationPage.tsx`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
 
 vi.mock("wasp/client/operations", async (importOriginal) => {

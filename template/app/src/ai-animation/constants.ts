@@ -5,8 +5,11 @@
  * other module must import them from here instead of restating the literals.
  */
 
-/** The only OpenAI model used to generate animations. Single switching point. */
-export const ANIMATION_MODEL = "gpt-4o";
+/** The only LLM model used to generate animations. Single switching point. */
+export const ANIMATION_MODEL = "glm-5.2";
+
+/** OpenAI-compatible API endpoint the animation LLM adapter talks to. */
+export const ANIMATION_API_BASE_URL = "https://open.bigmodel.cn/api/paas/v4";
 
 /** Maximum accepted length of a user prompt. */
 export const PROMPT_MAX_LENGTH = 1000;

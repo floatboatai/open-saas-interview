@@ -2,7 +2,12 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CreditChargeDecision } from "../payment/credits";
 import { animationPersistencePlan } from "./persistence";
-import { htmlDocumentArb, NUM_RUNS, SEED } from "./testFixtures";
+import {
+  COMPLETION_GROUPS,
+  NUM_RUNS,
+  preservesAbsenceOfCsp,
+  SEED,
+} from "./testFixtures";
 
 /**
  * The persistence plan decides *what* the action writes. Its two obligations
@@ -10,12 +15,15 @@ import { htmlDocumentArb, NUM_RUNS, SEED } from "./testFixtures";
  * the created row carries exactly the columns the design fixes, and a credit
  * decrement appears if and only if the gating decision said "charge".
  *
- * Mutation check (performed manually, round 1):
- *   - `decision.kind === "charge"` -> `decision.kind !== "insufficient"` ->
- *     the "exempt users are not charged" row goes red.
- *   - adding a stray column to `createAnimation.data` -> the "writes exactly
- *     the fixed column set" property goes red.
- *   Both restored afterwards.
+ * The `html` generator is the *widest* completion corpus rather than the
+ * well-formed-document one, because the interesting persistence input is the
+ * completion that already carries a CSP meta of its own: the plan has to store
+ * it verbatim, which is exactly what an unconditional "no CSP in the stored
+ * html" assertion would wrongly flag.
+ *
+ * Mutation check: injected into `persistence.ts`, one defect at a time, by
+ * `prompt/output/unit-suite-mutation-proof.sh` (log: same name, `.log`), which
+ * restores the file and re-verifies green after each injection.
  */
 const DECISIONS: CreditChargeDecision[] = [
   { kind: "exempt" },
@@ -23,11 +31,36 @@ const DECISIONS: CreditChargeDecision[] = [
   { kind: "insufficient" },
 ];
 
+/** A completion that already carries the preview CSP, kept as an explicit row. */
+const HTML_WITH_OWN_CSP =
+  '<!DOCTYPE html>\n<html><head><meta http-equiv="Content-Security-Policy" ' +
+  "content=\"default-src 'none'\"></head><body><p>hi</p></body></html>";
+
 const decisionArb = fc.constantFrom(...DECISIONS);
 const inputArb = fc.record({
   userId: fc.string({ minLength: 1 }),
   prompt: fc.string(),
-  html: htmlDocumentArb,
+  html: fc.oneof(
+    ...COMPLETION_GROUPS.map((group) => fc.constantFrom(...group)),
+  ),
+});
+
+describe("oracle positive controls", () => {
+  it("the CSP-absence oracle rejects an output that gained CSP text", () => {
+    expect(preservesAbsenceOfCsp("<html></html>", "<html></html>")).toBe(true);
+    expect(
+      preservesAbsenceOfCsp(
+        "<html></html>",
+        '<html><meta http-equiv="Content-Security-Policy"></html>',
+      ),
+    ).toBe(false);
+  });
+
+  it("the CSP-absence oracle tolerates an input that already had CSP text", () => {
+    expect(preservesAbsenceOfCsp(HTML_WITH_OWN_CSP, HTML_WITH_OWN_CSP)).toBe(
+      true,
+    );
+  });
 });
 
 describe("animationPersistencePlan", () => {
@@ -50,16 +83,24 @@ describe("animationPersistencePlan", () => {
     );
   });
 
-  it("stores the generated HTML verbatim, with no preview wrapping", () => {
+  it("never adds preview wrapping of its own (C-31, persistence side)", () => {
     fc.assert(
       fc.property(inputArb, decisionArb, (input, decision) => {
         const { createAnimation } = animationPersistencePlan(input, decision);
-        expect(createAnimation.data.html).not.toContain(
-          "Content-Security-Policy",
-        );
+        expect(
+          preservesAbsenceOfCsp(input.html, createAnimation.data.html),
+        ).toBe(true);
       }),
       { seed: SEED, numRuns: NUM_RUNS },
     );
+  });
+
+  it("stores a completion that already carries a CSP meta verbatim", () => {
+    const { createAnimation } = animationPersistencePlan(
+      { userId: "user-1", prompt: "p", html: HTML_WITH_OWN_CSP },
+      { kind: "charge" },
+    );
+    expect(createAnimation.data.html).toBe(HTML_WITH_OWN_CSP);
   });
 
   const decrementCases: {
