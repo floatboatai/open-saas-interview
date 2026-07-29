@@ -4,6 +4,7 @@ import { App } from "./src/client/App" with { type: "ref" };
 import { NotFoundPage } from "./src/client/components/NotFoundPage" with { type: "ref" };
 import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
+import { configureAiRetryAfterMiddleware } from "./src/server/aiRetryAfterMiddleware" with { type: "ref" };
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
@@ -34,6 +35,7 @@ export default app({
   },
   server: {
     envValidationSchema: serverEnvValidationSchema,
+    middlewareConfigFn: configureAiRetryAfterMiddleware,
   },
   emailSender,
   spec: [

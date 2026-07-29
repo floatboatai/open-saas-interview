@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -25,6 +25,12 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import {
+  aiRequestPayloadIdentity,
+  createAiRequestKey,
+  errorRetryAfterSeconds,
+  shouldReuseAiRequestKey,
+} from "./aiRequestKey";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
@@ -129,9 +135,27 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [retryNotBefore, setRetryNotBefore] = useState<number | null>(null);
+  const pendingAiRequest = useRef<{
+    idempotencyKey: string;
+    payloadIdentity: string;
+  } | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+
+  useEffect(() => {
+    if (retryNotBefore === null) {
+      return;
+    }
+    const remainingMs = retryNotBefore - Date.now();
+    if (remainingMs <= 0) {
+      setRetryNotBefore(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRetryNotBefore(null), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [retryNotBefore]);
 
   const handleSubmit = async () => {
     try {
@@ -145,15 +169,35 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    if (
+      isTasksLoading ||
+      tasks === undefined ||
+      tasks.length === 0 ||
+      (retryNotBefore !== null && retryNotBefore > Date.now())
+    ) {
+      return;
+    }
+    const payloadIdentity = aiRequestPayloadIdentity(todaysHours, tasks);
+    const idempotencyKey =
+      pendingAiRequest.current?.payloadIdentity === payloadIdentity
+        ? pendingAiRequest.current.idempotencyKey
+        : createAiRequestKey();
+    pendingAiRequest.current = { idempotencyKey, payloadIdentity };
     try {
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey,
       });
       if (response) {
         setResponse(response);
       }
+      setRetryNotBefore(null);
+      pendingAiRequest.current = null;
     } catch (err) {
+      if (!shouldReuseAiRequestKey(err)) {
+        pendingAiRequest.current = null;
+      }
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
           ? err.statusCode
@@ -176,10 +220,18 @@ function NewTaskForm({
           ),
         });
       } else {
+        const retryAfter = errorRetryAfterSeconds(err);
+        if (retryAfter !== undefined) {
+          setRetryNotBefore(Date.now() + retryAfter * 1_000);
+        }
         toast({
           title: "Error",
           description:
-            err instanceof Error ? err.message : "Something went wrong",
+            retryAfter === undefined
+              ? err instanceof Error
+                ? err.message
+                : "Something went wrong"
+              : `Please try again in ${retryAfter} seconds.`,
           variant: "destructive",
         });
       }
@@ -262,7 +314,13 @@ function NewTaskForm({
 
       <Button
         type="button"
-        disabled={isPlanGenerating || tasks?.length === 0}
+        disabled={
+          isPlanGenerating ||
+          isTasksLoading ||
+          retryNotBefore !== null ||
+          tasks === undefined ||
+          tasks.length === 0
+        }
         onClick={() => handleGeneratePlan()}
         variant="default"
         size="default"
