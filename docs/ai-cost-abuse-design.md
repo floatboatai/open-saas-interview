@@ -110,11 +110,9 @@
 stateDiagram-v2
     [*] --> IN_PROGRESS: 准入并可选预占额度
     IN_PROGRESS --> SUCCEEDED: provider 成功且结果持久化
-    IN_PROGRESS --> FAILED: provider 失败/超时/输出非法
-    IN_PROGRESS --> EXPIRED: lease 过期后恢复
+    IN_PROGRESS --> FAILED: provider 失败/超时/输出非法或 lease 过期恢复
     SUCCEEDED --> [*]
     FAILED --> [*]
-    EXPIRED --> [*]
 ```
 
 拒绝请求可记录为独立终态审计行，但不会进入 provider。终态不得再次发生结算。
@@ -130,25 +128,24 @@ stateDiagram-v2
   - 记录稳定错误分类；
   - 免费用户最多退款一次；
   - 不创建 `GptResponse`。
-- `IN_PROGRESS → EXPIRED`
-  - 仅当 lease 已过期时允许；
-  - 免费用户最多退款一次；
-  - provider 可能已经产生上游成本，因此内部记录必须保留。
+  - lease 过期恢复时记录 `errorCode = STALE_IN_PROGRESS`；
+  - 过期恢复仅在 lease 已过期时允许；provider 可能已经产生上游成本，因此内部
+    记录必须保留。
 
 如果本地 finalization 结果未知，不向客户端虚构终态；返回非终态
 `AI_FINALIZATION_UNCERTAIN`，客户端保留原幂等键。
 
 ## 9. 额度结算矩阵
 
-| 结果                  | 免费用户     | 订阅用户   | 终态        |
-| --------------------- | ------------ | ---------- | ----------- |
-| 成功持久化            | 保留预占     | 不扣额度   | `SUCCEEDED` |
-| provider 明确失败     | 退款一次     | 无额度动作 | `FAILED`    |
-| provider 超时         | 退款一次     | 无额度动作 | `FAILED`    |
-| provider 输出非法     | 退款一次     | 无额度动作 | `FAILED`    |
-| 过期恢复              | 退款一次     | 无额度动作 | `EXPIRED`   |
-| finalization 结果未知 | 暂不重复结算 | 无额度动作 | 保持非终态  |
-| 准入拒绝              | 不扣额度     | 不扣额度   | 拒绝审计    |
+| 结果                  | 免费用户     | 订阅用户   | 终态                            |
+| --------------------- | ------------ | ---------- | ------------------------------- |
+| 成功持久化            | 保留预占     | 不扣额度   | `SUCCEEDED`                     |
+| provider 明确失败     | 退款一次     | 无额度动作 | `FAILED`                        |
+| provider 超时         | 退款一次     | 无额度动作 | `FAILED`                        |
+| provider 输出非法     | 退款一次     | 无额度动作 | `FAILED`                        |
+| 过期恢复              | 退款一次     | 无额度动作 | `FAILED`（`STALE_IN_PROGRESS`） |
+| finalization 结果未知 | 暂不重复结算 | 无额度动作 | 保持非终态                      |
+| 准入拒绝              | 不扣额度     | 不扣额度   | 拒绝审计                        |
 
 credits 永远不能小于 0。是否可预占的最终判断必须由带条件的数据库更新完成，
 不能依赖事务前读取的余额快照。
@@ -180,7 +177,7 @@ credits 永远不能小于 0。是否可预占的最终判断必须由带条件�
 | `IN_PROGRESS` 且未过期 | 是       | `409` + `Retry-After`          |
 | `IN_PROGRESS` 且已过期 | 是       | 先恢复，再按既定终态冲突处理   |
 | 任意状态               | 否       | `409 AI_IDEMPOTENCY_CONFLICT`  |
-| `FAILED` / `EXPIRED`   | 是       | 视为终态冲突，客户端创建新 key |
+| `FAILED`               | 是       | 视为终态冲突，客户端创建新 key |
 
 并发插入时，数据库唯一约束是最终裁决者。
 
