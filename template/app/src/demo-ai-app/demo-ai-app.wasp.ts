@@ -1,5 +1,6 @@
-import { action, page, query, route, type Spec } from "@wasp.sh/spec";
+import { action, job, page, query, route, type Spec } from "@wasp.sh/spec";
 
+import { recoverStaleAiCallsJob } from "./aiCallRecovery" with { type: "ref" };
 import { DemoAppPage } from "./DemoAppPage" with { type: "ref" };
 import {
   createTask,
@@ -14,7 +15,16 @@ export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
-  action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
+  action(generateGptResponse, {
+    entities: ["User", "Task", "GptResponse", "AiCall"],
+  }),
+  job(recoverStaleAiCallsJob, {
+    executor: "PgBoss",
+    schedule: {
+      cron: "* * * * *",
+    },
+    entities: ["User", "AiCall"],
+  }),
 
   query(getAllTasksByUser, { entities: ["Task"] }),
   action(createTask, { entities: ["Task"] }),

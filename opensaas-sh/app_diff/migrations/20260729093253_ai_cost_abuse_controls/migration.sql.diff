@@ -1,0 +1,58 @@
+--- template/app/migrations/20260729093253_ai_cost_abuse_controls/migration.sql
++++ opensaas-sh/app/migrations/20260729093253_ai_cost_abuse_controls/migration.sql
+@@ -0,0 +1,55 @@
++-- CreateEnum
++CREATE TYPE "AiCallStatus" AS ENUM ('IN_PROGRESS', 'SUCCEEDED', 'FAILED', 'REJECTED');
++
++-- CreateEnum
++CREATE TYPE "AiCallRejectionReason" AS ENUM ('QUOTA', 'RATE_LIMIT', 'CONCURRENCY_LIMIT');
++
++-- CreateTable
++CREATE TABLE "AiCall" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "userId" TEXT NOT NULL,
++    "operation" TEXT NOT NULL,
++    "idempotencyKey" TEXT NOT NULL,
++    "requestHash" TEXT NOT NULL,
++    "status" "AiCallStatus" NOT NULL,
++    "model" TEXT,
++    "providerRequestId" TEXT,
++    "promptTokens" INTEGER,
++    "completionTokens" INTEGER,
++    "totalTokens" INTEGER,
++    "durationMs" INTEGER,
++    "errorCode" TEXT,
++    "rejectionReason" "AiCallRejectionReason",
++    "creditReserved" BOOLEAN NOT NULL DEFAULT false,
++    "creditCharged" BOOLEAN NOT NULL DEFAULT false,
++    "startedAt" TIMESTAMP(3),
++    "providerStartedAt" TIMESTAMP(3),
++    "leaseExpiresAt" TIMESTAMP(3),
++    "completedAt" TIMESTAMP(3),
++    "gptResponseId" TEXT,
++
++    CONSTRAINT "AiCall_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiCall_gptResponseId_key" ON "AiCall"("gptResponseId");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_startedAt_idx" ON "AiCall"("userId", "startedAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_status_createdAt_idx" ON "AiCall"("userId", "status", "createdAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_status_leaseExpiresAt_idx" ON "AiCall"("status", "leaseExpiresAt");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiCall_userId_operation_idempotencyKey_key" ON "AiCall"("userId", "operation", "idempotencyKey");
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_gptResponseId_fkey" FOREIGN KEY ("gptResponseId") REFERENCES "GptResponse"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
