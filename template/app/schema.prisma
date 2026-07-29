@@ -23,9 +23,54 @@ model User {
   credits                   Int             @default(3)
 
   gptResponses              GptResponse[]
+  htmlAnimations            HtmlAnimation[]
+  videoExportTasks          VideoExportTask[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+}
+
+model HtmlAnimation {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  prompt                    String
+  html                      String
+
+  videoExportTasks          VideoExportTask[]
+}
+
+/// At most one export task per (animation, format): the composite unique below
+/// makes a repeat export of the same format reuse its row, while each format
+/// keeps its own task and history (see the reset field list in the design doc).
+/// The rendered video itself is never stored here — it lives in an in-process
+/// artifact store, and `videoBytes` records only its length.
+model VideoExportTask {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  animation                 HtmlAnimation   @relation(fields: [animationId], references: [id], onDelete: Cascade)
+  animationId               String
+
+  status                    String
+  format                    String
+  attemptCount              Int             @default(0)
+  failureReason             String?
+  videoBytes                Int?
+  artifactExpiresAt         DateTime?
+
+  /// Fencing token: incremented on every re-submit so that a job run started
+  /// under an older epoch abandons instead of overwriting the newer task.
+  runEpoch                  Int             @default(0)
+
+  @@unique([animationId, format])
 }
 
 model GptResponse {

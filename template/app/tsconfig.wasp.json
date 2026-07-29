@@ -18,5 +18,5 @@
     "lib": ["ES2025"],
     "types": ["node"]
   },
-  "include": ["**/*.wasp.ts", ".wasp/out/types/spec"]
+  "include": ["**/*.wasp.ts", ".wasp/out/types/spec", "src/vite-env.d.ts"]
 }

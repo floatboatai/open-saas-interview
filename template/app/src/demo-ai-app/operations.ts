@@ -11,7 +11,10 @@ import type {
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
-import { SubscriptionStatus } from "../payment/plans";
+import {
+  creditDecrementUpdateArgs,
+  decideCreditCharge,
+} from "../payment/credits";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
@@ -73,23 +76,15 @@ export const generateGptResponse: GenerateGptResponse<
   // credits than they have, but the damage should be pretty limited.
   //
   // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
+  const creditDecision = decideCreditCharge(context.user);
+  if (creditDecision.kind === "insufficient") {
+    throw new HttpError(402, "User has no subscription and is out of credits");
+  }
+  if (creditDecision.kind === "charge") {
+    const decrementCredit = context.entities.User.update(
+      creditDecrementUpdateArgs(context.user.id),
+    );
+    transactions.push(decrementCredit);
   }
 
   console.log("Decrementing credits and saving response");
@@ -97,13 +92,6 @@ export const generateGptResponse: GenerateGptResponse<
 
   return generatedSchedule;
 };
-
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),

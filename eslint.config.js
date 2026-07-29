@@ -15,6 +15,9 @@ export default tseslint.config(
       "**/public/**/*.js",
       "**/.astro/**",
       "opensaas-sh/blog/scripts/**",
+      // Derived app trees materialized in-place by `patch.sh`; never committed.
+      "opensaas-sh/app/**",
+      "template-test/app/**",
     ],
   },
 
