@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -129,6 +129,9 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  // 一个 requestId 代表一次逻辑生成。在网络结果未知时复用同一 id，
+  // 让服务端可重放成功结果，而非再次扣费
+  const generationRequestId = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -145,20 +148,29 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    const requestId = generationRequestId.current ?? crypto.randomUUID();
+    generationRequestId.current = requestId;
+
     try {
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
-        requestId: crypto.randomUUID(),
+        requestId,
       });
       if (response) {
         setResponse(response);
       }
+      generationRequestId.current = null;
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
           ? err.statusCode
           : undefined;
+      const errorCode = getServerErrorCode(err);
+      if (errorCode === "REQUEST_FAILED") {
+        // 该账本记录已终态，用户重试应视为一次新的逻辑调用
+        generationRequestId.current = null;
+      }
       // 409 幂等冲突：同一 requestId 已被处理过
       // 防止重复点击或网络重试导致重复扣费
       if (statusCode === 409) {
@@ -312,6 +324,36 @@ function NewTaskForm({
       )}
     </div>
   );
+}
+
+/**
+ * 从 HTTP 错误响应中提取业务错误码
+ *
+ * Wasp 操作抛出的 HttpError 会将 { code } 放入 data 字段，
+ * 用于前端区分 REQUEST_FAILED、REQUEST_PENDING 等业务语义。
+ *
+ * @param error 捕获的错误对象
+ * @returns 业务错误码字符串，无匹配时返回 undefined
+ */
+function getServerErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object" || !("data" in error)) {
+    return undefined;
+  }
+
+  const responseBody = error.data;
+  if (!responseBody || typeof responseBody !== "object") {
+    return undefined;
+  }
+  const serverData = "data" in responseBody ? responseBody.data : responseBody;
+  if (
+    !serverData ||
+    typeof serverData !== "object" ||
+    !("code" in serverData) ||
+    typeof serverData.code !== "string"
+  ) {
+    return undefined;
+  }
+  return serverData.code;
 }
 
 type TodoProps = Pick<Task, "id" | "isDone" | "description" | "time">;

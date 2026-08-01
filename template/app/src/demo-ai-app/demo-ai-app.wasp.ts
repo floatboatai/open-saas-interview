@@ -15,12 +15,14 @@ export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
-  action(generateGptResponse, { entities: ["User", "Task", "GptResponse", "AiCallLog"] }),
+  action(generateGptResponse, {
+    entities: ["User", "Task", "GptResponse", "AiCallLog"],
+  }),
 
   job(timeoutRefundJob, {
     executor: "PgBoss",
     schedule: { cron: "*/5 * * * *" },
-    entities: ["AiCallLog", "User"],
+    entities: ["AiCallLog"],
   }),
 
   query(getAllTasksByUser, { entities: ["Task"] }),

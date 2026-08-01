@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
+import type { GptResponse, Task } from "wasp/entities";
 import { env, HttpError } from "wasp/server";
 import type {
   CreateTask,
@@ -10,37 +10,43 @@ import type {
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
-import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
-import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 import {
   AiCallOperation,
-  AiCallStatus,
-  createCallLog,
+  completeAiCall,
   estimateCostUsd,
-  updateCallLogStatus,
+  failAiCall,
+  isProviderAvailabilityFailure,
 } from "./callLog";
-import { deductCreditAtomic, refundCreditAtomic } from "./credits";
-import { checkIdempotency } from "./idempotency";
-import { checkRateLimit, formatRetryAfter } from "./rateLimiter";
+import { checkCircuit, recordFailure, recordSuccess } from "./circuitBreaker";
 import { checkCostAlert } from "./costAlert";
+import { reserveAiCall } from "./credits";
 import {
-  checkCircuit,
-  recordFailure,
-  recordSuccess,
-} from "./circuitBreaker";
+  MAX_AI_OUTPUT_TOKENS,
+  MAX_TASK_DESCRIPTION_CHARS,
+  MAX_TASK_TIME_CHARS,
+  MAX_TASKS_PER_AI_CALL,
+  type PlannerPromptTask,
+  prepareTasksForPrompt,
+} from "./promptBudget";
+import { resolveAiProviderConfig } from "./providerConfig";
+import { formatRetryAfter } from "./rateLimiter";
+import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({
+const aiProvider = resolveAiProviderConfig({
   apiKey: env.OPENAI_API_KEY,
-  baseURL: process.env.OPENAI_BASE_URL,
+  baseURL: env.OPENAI_BASE_URL,
+  model: env.OPENAI_MODEL,
+  timeoutMs: env.OPENAI_REQUEST_TIMEOUT_MS,
 });
-
-/**
- * 当前使用的 OpenAI 模型名
- * 集中定义为常量避免魔法值，成本估算与调用共用
- * 通过 OPENAI_BASE_URL 代理到 DeepSeek，使用 DeepSeek 自有模型名
- */
-const GPT_MODEL = "deepseek-v4-flash";
+const openAi = new OpenAI({
+  apiKey: aiProvider.apiKey,
+  baseURL: aiProvider.baseURL,
+  timeout: aiProvider.timeoutMs,
+  // 重试由账本 requestId 控制，禁止 SDK 隐藏重试，
+  // 避免一次准入的请求被 provider 多次计费
+  maxRetries: 0,
+});
 
 /**
  * OpenAI 调用 token 用量
@@ -59,8 +65,8 @@ interface GptUsage {
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
-  hours: z.number(),
-  requestId: z.string().nonempty(),
+  hours: z.number().min(1).max(24),
+  requestId: z.uuid(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -81,147 +87,139 @@ export const generateGptResponse: GenerateGptResponse<
     rawArgs,
   );
 
-  // 幂等检查：同一 requestId 只处理一次
-  // 防止重复点击、网络重试导致重复扣费与重复调用 OpenAI
-  const idempotencyCheck = await checkIdempotency(requestId);
-  if (idempotencyCheck.exists) {
-    if (idempotencyCheck.status === AiCallStatus.Pending) {
-      throw new HttpError(409, "上次请求仍在处理中，请稍后重试");
-    }
-    if (idempotencyCheck.status === AiCallStatus.Success) {
-      throw new HttpError(409, "该请求已处理完成，请勿重复提交");
-    }
-    throw new HttpError(409, "上次调用失败，请生成新请求后重试");
-  }
-
+  // 输入校验失败时不创建可计费的预留，避免无效请求占用额度
   const tasks = await context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
+    where: { user: { id: context.user.id } },
+    take: MAX_TASKS_PER_AI_CALL + 1,
   });
-
-  // 订阅用户不扣额度，非订阅用户原子预扣 1 credit
-  // 预扣而非后扣：先扣再调 OpenAI，失败时回滚，彻底消除并发窗口
-  const userIsSubscribed = isUserSubscribed(context.user);
-
-  // 限流检查：基于近期成功调用次数，订阅用户与免费用户差异化阈值
-  // 放在扣减前，避免无效请求消耗额度；失败调用不计入配额
-  const rateLimitResult = await checkRateLimit(
-    context.user.id,
-    userIsSubscribed,
-  );
-  if (!rateLimitResult.allowed) {
-    const retryHint = formatRetryAfter(rateLimitResult.retryAfterMs);
+  let promptTasks: PlannerPromptTask[];
+  try {
+    promptTasks = prepareTasksForPrompt(tasks);
+  } catch (error) {
     throw new HttpError(
-      429,
-      `请求过于频繁，请 ${retryHint} 后重试`,
+      400,
+      error instanceof Error ? error.message : "Task input exceeds AI limits",
     );
   }
 
-  // 熔断检查：OpenAI 连续失败时直接拒绝，避免无效调用消耗额度
-  // 熔断是全局维度，因为 OpenAI 故障对所有用户生效
-  const circuitState = checkCircuit();
-  if (!circuitState.closed) {
-    const retryHint = formatRetryAfter(circuitState.retryAfterMs);
-    throw new HttpError(
-      503,
-      `AI 服务暂时不可用，请 ${retryHint} 后重试`,
-    );
-  }
-
-  if (!userIsSubscribed) {
-    const deductResult = await deductCreditAtomic(context.user.id);
-    if (!deductResult.success) {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
-
-  // 创建 pending 日志：标记请求已进入处理中状态
-  // 若进程在此之后崩溃，超时回滚 Job 会发现 pending 记录并回滚额度
-  await createCallLog({
+  // 准入事务：占位、限流、扣减额度、创建 pending 日志在同一事务提交。
+  // 已完成的重复请求直接重放结果，不再调用 OpenAI。
+  const admission = await reserveAiCall({
     userId: context.user.id,
     operation: AiCallOperation.GenerateGptResponse,
     requestId,
-    status: AiCallStatus.Pending,
+    leaseExpiresAt: new Date(Date.now() + aiProvider.leaseDurationMs),
   });
+  if (admission.kind === "existing_success") {
+    return generatedScheduleSchema.parse(JSON.parse(admission.resultContent));
+  }
+  if (admission.kind === "existing_pending") {
+    throw new HttpError(409, "请求仍在处理中，请稍后使用同一请求重试", {
+      code: "REQUEST_PENDING",
+    });
+  }
+  if (admission.kind === "existing_failed") {
+    throw new HttpError(409, "上次调用已失败，请重新发起请求", {
+      code: "REQUEST_FAILED",
+    });
+  }
+  if (admission.kind === "rate_limited") {
+    const retryHint = formatRetryAfter(admission.retryAfterMs);
+    throw new HttpError(429, `请求过于频繁，请 ${retryHint} 后重试`);
+  }
+  if (admission.kind === "insufficient_credits") {
+    throw new HttpError(402, "User has no subscription and is out of credits");
+  }
+  if (admission.kind === "user_not_found") {
+    throw new HttpError(401, "Authenticated user no longer exists");
+  }
+
+  // 熔断检查放在幂等准入之后：已完成的请求在 outage 期间仍可重放。
+  // 此处被拒的新预留会通过 failAiCall 原子退款。
+  const circuitState = checkCircuit();
+  if (!circuitState.closed) {
+    await failAiCall({
+      callLogId: admission.callLogId,
+      userId: context.user.id,
+      durationMs: 0,
+      errorMessage: "AI provider circuit breaker is open",
+    });
+    const retryHint = formatRetryAfter(circuitState.retryAfterMs);
+    throw new HttpError(503, `AI 服务暂时不可用，请 ${retryHint} 后重试`, {
+      code: "REQUEST_FAILED",
+    });
+  }
 
   // 调用 OpenAI 并计时，用于成本估算与耗时监控
   const startTime = Date.now();
   let gptCallResult: { schedule: GeneratedSchedule; usage: GptUsage } | null;
   try {
-    gptCallResult = await generateScheduleWithGpt(tasks, hours);
+    gptCallResult = await generateScheduleWithGpt(promptTasks, hours);
   } catch (error) {
-    // 调用异常：回滚额度并记失败日志，避免用户为失败调用买单
     const durationMs = Date.now() - startTime;
-    const errorMessage =
-      error instanceof Error ? error.message : String(error);
-    if (!userIsSubscribed) {
-      await refundCreditAtomic(context.user.id);
-    }
-    await updateCallLogStatus(requestId, {
-      status: AiCallStatus.Failed,
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    await failAiCall({
+      callLogId: admission.callLogId,
+      userId: context.user.id,
       durationMs,
       errorMessage,
     });
-    recordFailure();
+    if (isProviderAvailabilityFailure(error)) {
+      recordFailure();
+    } else {
+      recordSuccess();
+    }
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
+      { code: "REQUEST_FAILED" },
     );
   }
 
   if (gptCallResult === null) {
-    // OpenAI 未返回有效结果：同样回滚额度并记失败日志
     const durationMs = Date.now() - startTime;
-    if (!userIsSubscribed) {
-      await refundCreditAtomic(context.user.id);
-    }
-    await updateCallLogStatus(requestId, {
-      status: AiCallStatus.Failed,
+    await failAiCall({
+      callLogId: admission.callLogId,
+      userId: context.user.id,
       durationMs,
       errorMessage: "OpenAI returned no valid schedule",
     });
-    recordFailure();
+    recordSuccess();
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
+      { code: "REQUEST_FAILED" },
     );
   }
 
   // 成功：存储结果并记录成功日志（含 token 用量与估算成本）
   const durationMs = Date.now() - startTime;
   const { schedule, usage } = gptCallResult;
+  // 即使并发超时 worker 已关闭本地账本行，provider 可用性也已恢复
+  recordSuccess();
   const costUsd = estimateCostUsd({
-    model: GPT_MODEL,
+    model: aiProvider.model,
     // 有缓存分档时用 cacheHit/cacheMiss，无缓存时 promptTokens 全算 cacheMiss
     cacheHitTokens: usage.cacheHitTokens,
     cacheMissTokens: usage.cacheMissTokens ?? usage.promptTokens,
     completionTokens: usage.completionTokens,
   });
 
-  await context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(schedule),
-    },
-  });
-
-  await updateCallLogStatus(requestId, {
-    status: AiCallStatus.Success,
+  const completed = await completeAiCall({
+    callLogId: admission.callLogId,
+    userId: context.user.id,
+    resultContent: JSON.stringify(schedule),
     tokensUsed: usage.totalTokens,
     cacheHitTokens: usage.cacheHitTokens,
     cacheMissTokens: usage.cacheMissTokens,
     costUsd: costUsd ?? undefined,
     durationMs,
   });
-
-  // 熔断器记录成功，重置连续失败计数
-  recordSuccess();
+  if (!completed) {
+    throw new HttpError(409, "请求在 AI 返回前已超时并退回额度，请重新发起", {
+      code: "REQUEST_FAILED",
+    });
+  }
 
   // 成本告警：检查用户当日累计成本是否超阈值
   // 尽力而为，失败不阻塞返回
@@ -230,15 +228,8 @@ export const generateGptResponse: GenerateGptResponse<
   return schedule;
 };
 
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
-
 const createTaskInputSchema = z.object({
-  description: z.string().nonempty(),
+  description: z.string().trim().min(1).max(MAX_TASK_DESCRIPTION_CHARS),
 });
 
 type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
@@ -269,7 +260,7 @@ export const createTask: CreateTask<CreateTaskInput, Task> = async (
 const updateTaskInputSchema = z.object({
   id: z.string().nonempty(),
   isDone: z.boolean().optional(),
-  time: z.string().optional(),
+  time: z.string().max(MAX_TASK_TIME_CHARS).optional(),
 });
 
 type UpdateTaskInput = z.infer<typeof updateTaskInputSchema>;
@@ -373,16 +364,13 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 //#endregion
 
 async function generateScheduleWithGpt(
-  tasks: Task[],
+  tasks: PlannerPromptTask[],
   hours: number,
 ): Promise<{ schedule: GeneratedSchedule; usage: GptUsage } | null> {
-  const parsedTasks = tasks.map(({ description, time }) => ({
-    description,
-    time,
-  }));
-
-  const completion = await openAi.chat.completions.create({
-    model: GPT_MODEL,
+  const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming & {
+    thinking?: { type: "disabled" };
+  } = {
+    model: aiProvider.model,
     messages: [
       {
         role: "system",
@@ -392,7 +380,7 @@ async function generateScheduleWithGpt(
       {
         role: "user",
         content: `I will work ${hours} hours today. Here are the tasks I have to complete: ${JSON.stringify(
-          parsedTasks,
+          tasks,
         )}. Please help me plan my day by breaking the tasks down into actionable subtasks with time and priority status.`,
       },
     ],
@@ -413,11 +401,13 @@ async function generateScheduleWithGpt(
       },
     },
     temperature: 1,
-    // DeepSeek 适配：显式禁用 thinking mode，否则 tool_choice 会失效
-    // thinking mode 与 tool_choice 互斥，function calling 场景必须关闭
-    // thinking 是 DeepSeek 扩展字段，as any 绕过 OpenAI SDK 严格类型
-    thinking: { type: "disabled" },
-  } as any);
+    max_tokens: MAX_AI_OUTPUT_TOKENS,
+  };
+  if (aiProvider.model.startsWith("deepseek-")) {
+    // DeepSeek thinking mode 与 tool_choice 互斥，function calling 场景必须关闭
+    request.thinking = { type: "disabled" };
+  }
+  const completion = await openAi.chat.completions.create(request);
 
   const gptResponse = completion.choices[0].message.tool_calls?.find(
     (call) => call.type === "function",
@@ -429,7 +419,9 @@ async function generateScheduleWithGpt(
 
   const schedule = generatedScheduleSchema.parse(JSON.parse(gptResponse));
   // DeepSeek 扩展字段不在 OpenAI SDK 类型中，用类型断言安全访问
-  const rawUsage = completion.usage as Record<string, number | undefined> | undefined;
+  const rawUsage = completion.usage as
+    | Record<string, number | undefined>
+    | undefined;
   const usage: GptUsage = {
     promptTokens: completion.usage?.prompt_tokens ?? 0,
     completionTokens: completion.usage?.completion_tokens ?? 0,
