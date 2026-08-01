@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiCallLogs                AiCallLog[]
 }
 
 model GptResponse {
@@ -37,6 +38,55 @@ model GptResponse {
   userId                    String
 
   content                   String
+}
+
+/// AI 调用日志表
+/// 记录每次 AI 操作的执行状态、token 消耗、估算成本、耗时与失败原因
+/// 用于成本治理、滥用检测、并发扣减幂等与运营监控
+model AiCallLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  /// 触发本次调用的操作名，对应 Wasp action 名称
+  /// 取值见 AiCallOperation 常量集合，当前为 'generateGptResponse'
+  operation                 String
+
+  /// 调用状态，取值见 AiCallStatus 常量集合
+  /// 'success' 成功完成
+  /// 'failed' 调用失败且已回滚额度
+  /// 'refunded' 调用成功后因业务原因退款
+  status                    String
+
+  /// OpenAI 返回的 token 用量（prompt + completion tokens 合计）
+  /// 调用失败时为 null
+  tokensUsed                Int?
+
+  /// 命中上下文缓存的输入 token 数（DeepSeek 等兼容服务扩展字段）
+  /// OpenAI 不返回此字段时为 null
+  cacheHitTokens            Int?
+
+  /// 未命中上下文缓存的输入 token 数（DeepSeek 等兼容服务扩展字段）
+  /// OpenAI 不返回此字段时为 null
+  cacheMissTokens           Int?
+
+  /// 估算成本（美元），基于 model 与 tokensUsed 计算
+  /// 调用失败时为 null
+  costUsd                   Float?
+
+  /// 调用耗时（毫秒），从开始调用到拿到结果的时间
+  /// 调用失败时为 null
+  durationMs                Int?
+
+  /// 失败原因（异常 message 或简短描述）
+  /// 调用成功时为 null
+  errorMessage              String?
+
+  /// 幂等键，由前端生成，防止重复点击或网络重试导致重复扣费
+  /// 同一 requestId 只会被处理一次，重复请求直接返回已存在结果
+  requestId                 String          @unique
 }
 
 model Task {
