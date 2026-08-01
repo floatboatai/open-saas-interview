@@ -21,6 +21,7 @@ import {
 } from "./callLog";
 import { deductCreditAtomic, refundCreditAtomic } from "./credits";
 import { checkIdempotency } from "./idempotency";
+import { checkRateLimit, formatRetryAfter } from "./rateLimiter";
 
 const openAi = new OpenAI({
   apiKey: env.OPENAI_API_KEY,
@@ -94,6 +95,21 @@ export const generateGptResponse: GenerateGptResponse<
   // 订阅用户不扣额度，非订阅用户原子预扣 1 credit
   // 预扣而非后扣：先扣再调 OpenAI，失败时回滚，彻底消除并发窗口
   const userIsSubscribed = isUserSubscribed(context.user);
+
+  // 限流检查：基于近期成功调用次数，订阅用户与免费用户差异化阈值
+  // 放在扣减前，避免无效请求消耗额度；失败调用不计入配额
+  const rateLimitResult = await checkRateLimit(
+    context.user.id,
+    userIsSubscribed,
+  );
+  if (!rateLimitResult.allowed) {
+    const retryHint = formatRetryAfter(rateLimitResult.retryAfterMs);
+    throw new HttpError(
+      429,
+      `请求过于频繁，请 ${retryHint} 后重试`,
+    );
+  }
+
   if (!userIsSubscribed) {
     const deductResult = await deductCreditAtomic(context.user.id);
     if (!deductResult.success) {
