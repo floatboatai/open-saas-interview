@@ -149,6 +149,10 @@ function NewTaskForm({
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        // Identifies this attempt, so a request that gets delivered twice (a
+        // double submit, or a retry after the connection dropped) returns the
+        // first result instead of being charged for a second generation.
+        idempotencyKey: crypto.randomUUID(),
       });
       if (response) {
         setResponse(response);
@@ -174,6 +178,14 @@ function NewTaskForm({
               </Link>
             </ToastAction>
           ),
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "⚠️ Too many requests",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Please wait a moment before generating another plan.",
         });
       } else {
         toast({

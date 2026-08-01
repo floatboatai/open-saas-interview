@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiUsageLogs               AiUsageLog[]
 }
 
 model GptResponse {
@@ -37,6 +38,65 @@ model GptResponse {
   userId                    String
 
   content                   String
+
+  aiUsageLogs               AiUsageLog[]
+}
+
+// One row per attempted AI operation. Serves three purposes at once: cost
+// attribution (tokens and estimated cost), auditing (who called what, when, and
+// whether it succeeded), and idempotency (see `idempotencyKey` below).
+model AiUsageLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  // Claimed by an INSERT before the operation runs, so two concurrent requests
+  // carrying the same key can never both proceed. Cleared when the operation
+  // fails, which frees the key for a retry while keeping this row for auditing.
+  // Postgres allows many NULLs in a unique index, so cleared keys don't collide.
+  idempotencyKey            String?         @unique
+
+  operation                 String
+  model                     String
+  status                    AiUsageStatus   @default(InProgress)
+  creditsCharged            Int             @default(0)
+
+  promptTokens              Int?
+  completionTokens          Int?
+  estimatedCostUsd          Float?
+  durationMs                Int?
+
+  // Set on success so a replayed idempotent request can return the original
+  // result instead of paying for a second AI call.
+  gptResponse               GptResponse?    @relation(fields: [gptResponseId], references: [id])
+  gptResponseId             String?
+
+  errorMessage              String?
+
+  @@index([userId, createdAt])
+}
+
+enum AiUsageStatus {
+  InProgress
+  Succeeded
+  Failed
+}
+
+// Fixed-window request counter, keyed by an opaque subject such as "user:<id>"
+// or "ip:<address>". The unique constraint is what makes the window atomic:
+// concurrent requests all contend on a single row per subject per window.
+model RateLimitCounter {
+  id                        String          @id @default(uuid())
+
+  subject                   String
+  windowStart               DateTime
+  count                     Int             @default(0)
+
+  @@unique([subject, windowStart])
+  @@index([windowStart])
 }
 
 model Task {
