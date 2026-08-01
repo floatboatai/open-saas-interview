@@ -1,18 +1,13 @@
 import { type TimeoutRefundJob } from "wasp/server/jobs";
 
-import { SubscriptionStatus } from "../payment/plans";
-import {
-  AiCallStatus,
-  updateCallLogStatus,
-} from "./callLog";
-import { refundCreditAtomic } from "./credits";
+import { AiCallStatus, failAiCall } from "./callLog";
 
 /**
  * @author fxbin
  * @description AI 调用超时回滚 Job
  *
  * 定时扫描 status=pending 且超过超时阈值的 AiCallLog 记录，
- * 回滚非订阅用户的额度并标记为 failed。
+ * 原子回滚请求 admission 时实际扣除的额度并标记为 failed。
  *
  * 触发场景：
  * - 服务进程在预扣额度、创建 pending 日志后崩溃
@@ -20,14 +15,9 @@ import { refundCreditAtomic } from "./credits";
  * - 本 Job 主要兜底进程崩溃导致的"已扣未完成"记录
  *
  * 执行频率：每 5 分钟一次
- * 超时阈值：60 秒（OpenAI 调用通常 2-5 秒，超过 60 秒认定为异常）
+ * 租约由 admission 根据 provider timeout + grace 生成；客户端 timeout 必须
+ * 早于租约，避免仍在运行的正常请求被清理任务误判。
  */
-
-/**
- * pending 记录的超时阈值（毫秒）
- * 超过此时间仍未从 pending 转为 success/failed，认定为进程崩溃
- */
-const PENDING_TIMEOUT_MS = 60 * 1000;
 
 /**
  * 每次扫描的最大记录数
@@ -36,34 +26,27 @@ const PENDING_TIMEOUT_MS = 60 * 1000;
 const BATCH_SIZE = 50;
 
 /**
- * 单次 AI 调用消耗的额度数量
- * 与 credits.ts 中的 CREDITS_PER_AI_CALL 保持一致
- */
-const CREDITS_PER_AI_CALL = 1;
-
-/**
  * 超时回滚 Job 实现
  *
  * 执行流程：
- * 1. 查询 status=pending 且 createdAt 超过阈值的记录（最多 BATCH_SIZE 条）
- * 2. 对每条记录查询用户订阅状态
- * 3. 非订阅用户：原子回滚额度
- * 4. 更新日志状态为 failed，errorMessage 标注超时回滚
- * 5. 记录处理统计到控制台
+ * 1. 查询 status=pending 且 leaseExpiresAt 已到期的记录
+ * 2. 对每条记录执行 pending -> failed 条件事务
+ * 3. 仅条件更新的赢家按 creditsCharged 回滚额度
+ * 4. 重试或并发 worker 对已处理记录返回 false，不重复退款
  *
  * Job 的 context 只有 entities 属性，没有 user 信息。
- * 通过 context.entities.AiCallLog 和 context.entities.User 访问数据。
+ * 扫描使用 context.entities.AiCallLog，终态事务由 failAiCall 完成。
  */
 export const timeoutRefundJob: TimeoutRefundJob<never, void> = async (
   _args,
   context,
 ) => {
-  const timeoutThreshold = new Date(Date.now() - PENDING_TIMEOUT_MS);
+  const now = new Date();
 
   const pendingTimeouts = await context.entities.AiCallLog.findMany({
     where: {
       status: AiCallStatus.Pending,
-      createdAt: { lt: timeoutThreshold },
+      leaseExpiresAt: { lte: now },
     },
     take: BATCH_SIZE,
     orderBy: { createdAt: "asc" },
@@ -73,35 +56,26 @@ export const timeoutRefundJob: TimeoutRefundJob<never, void> = async (
     return;
   }
 
-  let refundedCount = 0;
-  let skippedCount = 0;
+  let expiredCount = 0;
+  let alreadyHandledCount = 0;
 
   for (const log of pendingTimeouts) {
-    const user = await context.entities.User.findUnique({
-      where: { id: log.userId },
-      select: { subscriptionStatus: true },
+    const expired = await failAiCall({
+      callLogId: log.id,
+      durationMs: now.getTime() - log.createdAt.getTime(),
+      errorMessage: "Request lease expired; credits refunded by cleanup job",
+      leaseExpiredAtOrBefore: now,
+      now,
     });
-
-    const isSubscribed =
-      user?.subscriptionStatus === SubscriptionStatus.Active ||
-      user?.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd;
-
-    if (!isSubscribed) {
-      await refundCreditAtomic(log.userId, CREDITS_PER_AI_CALL);
-      refundedCount += 1;
+    if (expired) {
+      expiredCount += 1;
     } else {
-      skippedCount += 1;
+      alreadyHandledCount += 1;
     }
-
-    await updateCallLogStatus(log.requestId, {
-      status: AiCallStatus.Failed,
-      durationMs: Date.now() - log.createdAt.getTime(),
-      errorMessage: "Request timed out, credits refunded by cleanup job",
-    });
   }
 
   console.log(
     `[TimeoutRefundJob] Processed ${pendingTimeouts.length} pending timeouts: ` +
-      `${refundedCount} refunded, ${skippedCount} subscribed (skipped refund)`,
+      `${expiredCount} expired, ${alreadyHandledCount} already handled`,
   );
 };
