@@ -1,4 +1,5 @@
 import {
+  Bot,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -144,6 +145,26 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
                 </NavLink>
               </li>
               {/* <!-- Menu Item Users --> */}
+
+              {/* <!-- Menu Item AI Monitor --> */}
+              <li>
+                <NavLink
+                  to={routes.AdminAiMonitorRoute.to}
+                  end
+                  className={({ isActive }) =>
+                    cn(
+                      "text-muted-foreground hover:bg-accent hover:text-accent-foreground group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium duration-300 ease-in-out",
+                      {
+                        "bg-accent text-accent-foreground": isActive,
+                      },
+                    )
+                  }
+                >
+                  <Bot />
+                  AI Monitor
+                </NavLink>
+              </li>
+              {/* <!-- Menu Item AI Monitor --> */}
 
               {/* <!-- Menu Item Settings --> */}
               <li>

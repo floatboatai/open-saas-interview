@@ -1,13 +1,17 @@
-import { page, route, type Spec } from "@wasp.sh/spec";
+import { page, query, route, type Spec } from "@wasp.sh/spec";
 
+import { AiCallMonitorPage } from "./dashboards/ai-monitor/AiCallMonitorPage" with { type: "ref" };
 import { AnalyticsDashboardPage } from "./dashboards/analytics/AnalyticsDashboardPage" with { type: "ref" };
 import { MessagesPage } from "./dashboards/messages/MessagesPage" with { type: "ref" };
 import { UsersDashboardPage } from "./dashboards/users/UsersDashboardPage" with { type: "ref" };
 import { CalendarPage } from "./elements/calendar/CalendarPage" with { type: "ref" };
 import { SettingsPage } from "./elements/settings/SettingsPage" with { type: "ref" };
 import { ButtonsPage } from "./elements/ui-elements/ButtonsPage" with { type: "ref" };
+import { getAiCallStats } from "./operations" with { type: "ref" };
 
 export const adminSpec: Spec = [
+  query(getAiCallStats, { entities: ["AiCallLog", "User"] }),
+
   route(
     "AdminRoute",
     "/admin",
@@ -17,6 +21,11 @@ export const adminSpec: Spec = [
     "AdminUsersRoute",
     "/admin/users",
     page(UsersDashboardPage, { authRequired: true }),
+  ),
+  route(
+    "AdminAiMonitorRoute",
+    "/admin/ai-monitor",
+    page(AiCallMonitorPage, { authRequired: true }),
   ),
   route(
     "AdminSettingsRoute",
