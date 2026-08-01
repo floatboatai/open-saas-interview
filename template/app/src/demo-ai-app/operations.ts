@@ -22,6 +22,7 @@ import {
 import { deductCreditAtomic, refundCreditAtomic } from "./credits";
 import { checkIdempotency } from "./idempotency";
 import { checkRateLimit, formatRetryAfter } from "./rateLimiter";
+import { checkCostAlert } from "./costAlert";
 
 const openAi = new OpenAI({
   apiKey: env.OPENAI_API_KEY,
@@ -196,6 +197,10 @@ export const generateGptResponse: GenerateGptResponse<
     costUsd: costUsd ?? undefined,
     durationMs,
   });
+
+  // 成本告警：检查用户当日累计成本是否超阈值
+  // 尽力而为，失败不阻塞返回
+  await checkCostAlert(context.user.id);
 
   return schedule;
 };
