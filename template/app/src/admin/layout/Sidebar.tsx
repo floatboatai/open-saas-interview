@@ -3,6 +3,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  FileText,
   LayoutDashboard,
   LayoutTemplate,
   Settings,
@@ -165,6 +166,26 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
                 </NavLink>
               </li>
               {/* <!-- Menu Item AI Monitor --> */}
+
+              {/* <!-- Menu Item AI Call Logs --> */}
+              <li>
+                <NavLink
+                  to={routes.AdminAiCallLogsRoute.to}
+                  end
+                  className={({ isActive }) =>
+                    cn(
+                      "text-muted-foreground hover:bg-accent hover:text-accent-foreground group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium duration-300 ease-in-out",
+                      {
+                        "bg-accent text-accent-foreground": isActive,
+                      },
+                    )
+                  }
+                >
+                  <FileText />
+                  AI Call Logs
+                </NavLink>
+              </li>
+              {/* <!-- Menu Item AI Call Logs --> */}
 
               {/* <!-- Menu Item Settings --> */}
               <li>
