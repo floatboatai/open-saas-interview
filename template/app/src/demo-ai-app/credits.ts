@@ -1,85 +1,186 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "wasp/server";
 
-/**
- * @author fxbin
- * @description AI 调用额度原子扣减与回滚
- *
- * 本模块用数据库级 CAS（Compare-And-Set）修复 generateGptResponse 的并发漏洞：
- * 原实现先查 context.user.credits 再 decrement，中间有数秒 OpenAI 调用窗口，
- * 两个并发请求可同时通过 credits>0 检查并都扣减，导致额度透支。
- *
- * 修复方案：Prisma updateMany + where credits>=amount，
- * PostgreSQL 层面等价于 UPDATE User SET credits = credits - ? WHERE id = ? AND credits >= ?，
- * 行级锁保证单条语句绝对原子，无 TOCTOU（Time-Of-Check-To-Time-Of-Use）漏洞。
- */
+import { SubscriptionStatus } from "../payment/plans";
+import { AiCallStatus, type AiCallOperation } from "./callLog";
+import {
+  calculateRetryAfterMs,
+  getRateLimitPolicy,
+  type RateLimitPolicy,
+} from "./rateLimiter";
+
+/** 单次非订阅 AI 调用消耗的额度数量 */
+export const CREDITS_PER_AI_CALL = 1;
+
+type TransactionRunner = Pick<typeof prisma, "$transaction">;
+
+export interface ReserveAiCallInput {
+  /** 用户 ID */
+  userId: string;
+  /** 触发本次调用的操作名 */
+  operation: AiCallOperation;
+  /** 幂等键，由前端生成 */
+  requestId: string;
+  /** pending 租约到期时间 */
+  leaseExpiresAt: Date;
+  /** 当前时间，测试可注入 */
+  now?: Date;
+  /** 限流策略覆盖，生产环境使用基于订阅状态的默认策略 */
+  rateLimitPolicy?: RateLimitPolicy;
+}
+
+export type ReserveAiCallResult =
+  | {
+      kind: "reserved";
+      callLogId: string;
+      creditsCharged: number;
+    }
+  | { kind: "existing_success"; resultContent: string }
+  | { kind: "existing_pending" }
+  | { kind: "existing_failed" }
+  | { kind: "rate_limited"; retryAfterMs: number }
+  | { kind: "insufficient_credits" }
+  | { kind: "user_not_found" };
 
 /**
- * 单次 AI 调用消耗的额度数量
- * 当前业务规则为每次调用扣减 1 个 credit
- */
-const CREDITS_PER_AI_CALL = 1;
-
-/**
- * 额度扣减结果
- * - success 为 true 表示扣减成功
- * - success 为 false 时 reason 说明失败原因
- */
-export type DeductCreditResult =
-  | { success: true }
-  | { success: false; reason: "insufficient_credits" };
-
-/**
- * 原子预扣 AI 调用额度
+ * 原子地准入一次逻辑 AI 请求
  *
- * 使用 Prisma updateMany + where credits>=amount 实现数据库级 CAS。
- * count 为 0 表示额度不足或用户不存在，扣减未发生；
- * count 为 1 表示扣减成功。整个过程单条 SQL 完成，无并发窗口。
+ * 单用户 advisory transaction lock 串行化限流计数与 pending 预留，
+ * 跨所有服务实例生效。请求占位、条件额度扣减在同一事务提交，
+ * 重复键或进程崩溃都不会产生无对应账本记录的扣减。
  *
- * @param userId 用户 ID
- * @param amount 扣减数量，默认为单次 AI 调用消耗量
- * @returns 扣减结果，调用方根据 success 决定是否继续业务流程
+ * @param input 准入输入参数
+ * @returns 准入结果，调用方根据 kind 决定后续流程
  */
-export async function deductCreditAtomic(
-  userId: string,
-  amount: number = CREDITS_PER_AI_CALL,
-): Promise<DeductCreditResult> {
-  const result = await prisma.user.updateMany({
-    where: {
-      id: userId,
-      credits: { gte: amount },
-    },
-    data: {
-      credits: { decrement: amount },
-    },
+export async function reserveAiCall(
+  input: ReserveAiCallInput,
+  database: TransactionRunner = prisma,
+): Promise<ReserveAiCallResult> {
+  const now = input.now ?? new Date();
+
+  return database.$transaction(async (tx) => {
+    await acquireUserAdmissionLock(tx, input.userId);
+
+    const existing = await tx.aiCallLog.findUnique({
+      where: {
+        userId_operation_requestId: {
+          userId: input.userId,
+          operation: input.operation,
+          requestId: input.requestId,
+        },
+      },
+      select: {
+        status: true,
+        gptResponse: { select: { content: true } },
+      },
+    });
+
+    if (existing) {
+      if (
+        existing.status === AiCallStatus.Success &&
+        existing.gptResponse?.content
+      ) {
+        return {
+          kind: "existing_success",
+          resultContent: existing.gptResponse.content,
+        };
+      }
+      if (existing.status === AiCallStatus.Pending) {
+        return { kind: "existing_pending" };
+      }
+      return { kind: "existing_failed" };
+    }
+
+    const user = await tx.user.findUnique({
+      where: { id: input.userId },
+      select: { credits: true, subscriptionStatus: true },
+    });
+    if (!user) {
+      return { kind: "user_not_found" };
+    }
+
+    const isSubscribed =
+      user.subscriptionStatus === SubscriptionStatus.Active ||
+      user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd;
+    const policy = input.rateLimitPolicy ?? getRateLimitPolicy(isSubscribed);
+    const windowStart = new Date(now.getTime() - policy.windowMs);
+    const recentAttemptCount = await tx.aiCallLog.count({
+      where: {
+        userId: input.userId,
+        operation: input.operation,
+        createdAt: { gte: windowStart },
+      },
+    });
+
+    if (recentAttemptCount >= policy.maxCalls) {
+      const oldestAttempt = await tx.aiCallLog.findFirst({
+        where: {
+          userId: input.userId,
+          operation: input.operation,
+          createdAt: { gte: windowStart },
+        },
+        orderBy: { createdAt: "asc" },
+        select: { createdAt: true },
+      });
+      return {
+        kind: "rate_limited",
+        retryAfterMs: calculateRetryAfterMs(
+          oldestAttempt?.createdAt ?? null,
+          policy,
+          now,
+        ),
+      };
+    }
+
+    const creditsCharged = isSubscribed ? 0 : CREDITS_PER_AI_CALL;
+    if (creditsCharged > 0) {
+      const debit = await tx.user.updateMany({
+        where: {
+          id: input.userId,
+          credits: { gte: creditsCharged },
+        },
+        data: { credits: { decrement: creditsCharged } },
+      });
+      if (debit.count !== 1) {
+        return { kind: "insufficient_credits" };
+      }
+    }
+
+    const callLog = await tx.aiCallLog.create({
+      data: {
+        userId: input.userId,
+        operation: input.operation,
+        requestId: input.requestId,
+        status: AiCallStatus.Pending,
+        creditsCharged,
+        leaseExpiresAt: input.leaseExpiresAt,
+      },
+      select: { id: true },
+    });
+
+    return {
+      kind: "reserved",
+      callLogId: callLog.id,
+      creditsCharged,
+    };
   });
-
-  if (result.count === 0) {
-    return { success: false, reason: "insufficient_credits" };
-  }
-  return { success: true };
 }
 
 /**
- * 原子回滚 AI 调用额度
+ * 获取用户级 advisory transaction lock
  *
- * 用于 OpenAI 调用失败后将已预扣的额度退还给用户。
- * 使用 increment 操作，数据库级原子。
+ * 在 admission 事务内对 userId 取哈希后加 PostgreSQL 事务级咨询锁，
+ * 串行化同一用户的并发准入请求，避免限流计数与 pending 创建的窗口竞争。
+ * 锁随事务提交/回滚自动释放，无需显式解锁。
  *
- * 注意：本方法不检查用户是否存在或额度上限，
- * 调用方需确保仅在 deductCreditAtomic 成功后调用一次，
- * 避免重复回滚导致额度异常增长。
- *
+ * @param tx Prisma 事务客户端
  * @param userId 用户 ID
- * @param amount 回滚数量，应与扣减数量一致
  */
-export async function refundCreditAtomic(
+async function acquireUserAdmissionLock(
+  tx: Prisma.TransactionClient,
   userId: string,
-  amount: number = CREDITS_PER_AI_CALL,
 ): Promise<void> {
-  await prisma.user.update({
-    where: { id: userId },
-    data: {
-      credits: { increment: amount },
-    },
-  });
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))
+  `;
 }

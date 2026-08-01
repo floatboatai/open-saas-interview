@@ -7,8 +7,8 @@ import { prisma } from "wasp/server";
  * 本模块负责结构化记录每次 AI 调用的执行情况，
  * 用于成本治理、滥用检测、运营监控与故障排查。
  *
- * 日志记录采用"尽力而为"策略：写入失败仅记控制台错误，不阻塞主业务流程，
- * 避免 DB 临时故障导致用户无法使用 AI 功能。
+ * AiCallLog 同时是审计日志和额度/幂等控制账本，因此状态写入必须失败关闭。
+ * 成功结果、失败退款和超时退款都通过条件事务完成，禁止 best-effort 更新。
  */
 
 /**
@@ -124,95 +124,195 @@ export function estimateCostUsd(input: CostEstimateInput): number | null {
   return Number((inputCost + outputCost).toFixed(6));
 }
 
-/**
- * AI 调用日志创建参数
- * 与 AiCallLog 表字段一一对应，可选字段对应可空列
- */
-export interface CreateCallLogParams {
+type TransactionRunner = Pick<typeof prisma, "$transaction">;
+
+export interface CompleteAiCallParams {
+  /** 待完成的 AI 调用日志 ID */
+  callLogId: string;
+  /** 用户 ID */
   userId: string;
-  operation: AiCallOperation;
-  requestId: string;
-  status: AiCallStatus;
+  /** 业务结果（GeneratedSchedule 的 JSON 字符串），用于幂等重放 */
+  resultContent: string;
+  /** OpenAI 返回的 token 用量（prompt + completion tokens 合计） */
   tokensUsed?: number;
+  /** 命中上下文缓存的输入 token 数（DeepSeek 扩展字段） */
   cacheHitTokens?: number;
+  /** 未命中上下文缓存的输入 token 数（DeepSeek 扩展字段） */
   cacheMissTokens?: number;
+  /** 估算成本（美元） */
   costUsd?: number;
+  /** 调用耗时（毫秒） */
   durationMs?: number;
-  errorMessage?: string;
 }
 
 /**
- * 创建一条 AI 调用日志
+ * 提交业务结果并完成 pending → success 状态转换（单一事务）
  *
- * 采用"尽力而为"策略：DB 写入失败时仅 console.error，不抛异常，
- * 避免 DB 临时故障阻塞用户主流程。调用方无需 try/catch。
+ * 条件更新 where status=Pending 是幂等边界：
+ * 若超时清理 Job 已抢先将其标记为 failed，updateMany 返回 count=0，
+ * 事务不再创建孤立的 GptResponse，也不会覆盖终态。
  *
- * @param params 日志参数
+ * @param params 完成参数
+ * @returns true 表示成功转换；false 表示记录已不在 pending 状态
  */
-export async function createCallLog(params: CreateCallLogParams): Promise<void> {
-  try {
-    await prisma.aiCallLog.create({
+export async function completeAiCall(
+  params: CompleteAiCallParams,
+  database: TransactionRunner = prisma,
+): Promise<boolean> {
+  return database.$transaction(async (tx) => {
+    const transition = await tx.aiCallLog.updateMany({
+      where: {
+        id: params.callLogId,
+        userId: params.userId,
+        status: AiCallStatus.Pending,
+      },
+      data: {
+        status: AiCallStatus.Success,
+        leaseExpiresAt: null,
+        tokensUsed: params.tokensUsed ?? null,
+        cacheHitTokens: params.cacheHitTokens ?? null,
+        cacheMissTokens: params.cacheMissTokens ?? null,
+        costUsd: params.costUsd ?? null,
+        durationMs: params.durationMs ?? null,
+        errorMessage: null,
+      },
+    });
+
+    if (transition.count !== 1) {
+      return false;
+    }
+
+    const response = await tx.gptResponse.create({
       data: {
         userId: params.userId,
-        operation: params.operation,
-        requestId: params.requestId,
-        status: params.status,
-        tokensUsed: params.tokensUsed ?? null,
-        cacheHitTokens: params.cacheHitTokens ?? null,
-        cacheMissTokens: params.cacheMissTokens ?? null,
-        costUsd: params.costUsd ?? null,
-        durationMs: params.durationMs ?? null,
-        errorMessage: params.errorMessage ?? null,
+        content: params.resultContent,
       },
+      select: { id: true },
     });
-  } catch (error) {
-    console.error("Failed to create AI call log:", error);
-  }
+    await tx.aiCallLog.update({
+      where: { id: params.callLogId },
+      data: { gptResponseId: response.id },
+    });
+    return true;
+  });
+}
+
+export interface FailAiCallParams {
+  /** 待失败的 AI 调用日志 ID */
+  callLogId: string;
+  /** 用户 ID，传入时额外约束行归属 */
+  userId?: string;
+  /** 调用耗时（毫秒） */
+  durationMs: number;
+  /** 失败原因（异常 message 或简短描述） */
+  errorMessage: string;
+  /** 清理 Job 传入时只回收租约已过期的 pending 记录 */
+  leaseExpiredAtOrBefore?: Date;
+  /** 当前时间，测试可注入 */
+  now?: Date;
 }
 
 /**
- * 日志状态更新参数
- * 仅在状态从 pending 转为 success/failed 时使用，
- * 补充 token 用量、成本、耗时、错误信息等字段
+ * 原子地将 pending 调用标记为 failed 并退还 admission 时记录的额度
+ *
+ * 条件更新 where status=Pending 是幂等边界：
+ * 重试或并发 worker 观察到 count=0，因此不会重复增加用户额度。
+ * 退款金额依据 creditsCharged 不可变字段，而非用户当前订阅状态。
+ *
+ * @param params 失败参数
+ * @returns true 表示成功转换并完成退款；false 表示记录已不在 pending 状态
  */
-export interface UpdateCallLogParams {
-  /** 目标状态 */
-  status: AiCallStatus;
-  tokensUsed?: number;
-  cacheHitTokens?: number;
-  cacheMissTokens?: number;
-  costUsd?: number;
-  durationMs?: number;
-  errorMessage?: string;
-}
+export async function failAiCall(
+  params: FailAiCallParams,
+  database: TransactionRunner = prisma,
+): Promise<boolean> {
+  const now = params.now ?? new Date();
 
-/**
- * 按 requestId 更新日志状态与补充字段
- *
- * 用于 pending → success/failed 的状态转换。
- * 采用"尽力而为"策略：DB 更新失败时仅 console.error，不抛异常。
- *
- * @param requestId 幂等键，定位待更新的日志记录
- * @param params 更新参数
- */
-export async function updateCallLogStatus(
-  requestId: string,
-  params: UpdateCallLogParams,
-): Promise<void> {
-  try {
-    await prisma.aiCallLog.update({
-      where: { requestId },
+  return database.$transaction(async (tx) => {
+    const pendingCall = await tx.aiCallLog.findFirst({
+      where: {
+        id: params.callLogId,
+        ...(params.userId !== undefined ? { userId: params.userId } : {}),
+        status: AiCallStatus.Pending,
+        ...(params.leaseExpiredAtOrBefore
+          ? { leaseExpiresAt: { lte: params.leaseExpiredAtOrBefore } }
+          : {}),
+      },
+      select: { userId: true, creditsCharged: true },
+    });
+    if (!pendingCall) {
+      return false;
+    }
+
+    const transition = await tx.aiCallLog.updateMany({
+      where: {
+        id: params.callLogId,
+        userId: pendingCall.userId,
+        status: AiCallStatus.Pending,
+        ...(params.leaseExpiredAtOrBefore
+          ? { leaseExpiresAt: { lte: params.leaseExpiredAtOrBefore } }
+          : {}),
+      },
       data: {
-        status: params.status,
-        tokensUsed: params.tokensUsed ?? null,
-        cacheHitTokens: params.cacheHitTokens ?? null,
-        cacheMissTokens: params.cacheMissTokens ?? null,
-        costUsd: params.costUsd ?? null,
-        durationMs: params.durationMs ?? null,
-        errorMessage: params.errorMessage ?? null,
+        status: AiCallStatus.Failed,
+        leaseExpiresAt: null,
+        durationMs: params.durationMs,
+        errorMessage: truncateErrorMessage(params.errorMessage),
+        refundedAt: pendingCall.creditsCharged > 0 ? now : null,
       },
     });
-  } catch (error) {
-    console.error("Failed to update AI call log:", error);
+    if (transition.count !== 1) {
+      return false;
+    }
+
+    if (pendingCall.creditsCharged > 0) {
+      await tx.user.update({
+        where: { id: pendingCall.userId },
+        data: { credits: { increment: pendingCall.creditsCharged } },
+      });
+    }
+    return true;
+  });
+}
+
+/** 错误信息最大长度，避免数据库存储过长异常堆栈 */
+const ERROR_MESSAGE_MAX_CHARS = 2_000;
+
+/**
+ * 截断错误信息到安全长度
+ *
+ * @param message 原始错误信息
+ * @returns 截断后的错误信息
+ */
+function truncateErrorMessage(message: string): string {
+  return message.slice(0, ERROR_MESSAGE_MAX_CHARS);
+}
+
+/**
+ * 判断错误是否为 AI 服务可用性故障
+ *
+ * 仅对 provider 可用性故障（超时、限流、5xx、连接错误）触发熔断计数，
+ * 避免业务参数错误（如 400）误触发熔断器。
+ *
+ * @param error 捕获的异常
+ * @returns true 表示属于 provider 可用性故障
+ */
+export function isProviderAvailabilityFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
   }
+  const status =
+    "status" in error && typeof error.status === "number"
+      ? error.status
+      : undefined;
+  if (
+    status === 408 ||
+    status === 429 ||
+    (status !== undefined && status >= 500)
+  ) {
+    return true;
+  }
+  const name =
+    "name" in error && typeof error.name === "string" ? error.name : "";
+  return name === "APIConnectionError" || name === "APIConnectionTimeoutError";
 }
