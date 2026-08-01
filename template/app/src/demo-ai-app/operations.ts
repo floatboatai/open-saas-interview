@@ -23,6 +23,11 @@ import { deductCreditAtomic, refundCreditAtomic } from "./credits";
 import { checkIdempotency } from "./idempotency";
 import { checkRateLimit, formatRetryAfter } from "./rateLimiter";
 import { checkCostAlert } from "./costAlert";
+import {
+  checkCircuit,
+  recordFailure,
+  recordSuccess,
+} from "./circuitBreaker";
 
 const openAi = new OpenAI({
   apiKey: env.OPENAI_API_KEY,
@@ -111,6 +116,17 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
+  // 熔断检查：OpenAI 连续失败时直接拒绝，避免无效调用消耗额度
+  // 熔断是全局维度，因为 OpenAI 故障对所有用户生效
+  const circuitState = checkCircuit();
+  if (!circuitState.closed) {
+    const retryHint = formatRetryAfter(circuitState.retryAfterMs);
+    throw new HttpError(
+      503,
+      `AI 服务暂时不可用，请 ${retryHint} 后重试`,
+    );
+  }
+
   if (!userIsSubscribed) {
     const deductResult = await deductCreditAtomic(context.user.id);
     if (!deductResult.success) {
@@ -142,6 +158,7 @@ export const generateGptResponse: GenerateGptResponse<
       durationMs,
       errorMessage,
     });
+    recordFailure();
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
@@ -162,6 +179,7 @@ export const generateGptResponse: GenerateGptResponse<
       durationMs,
       errorMessage: "OpenAI returned no valid schedule",
     });
+    recordFailure();
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
@@ -197,6 +215,9 @@ export const generateGptResponse: GenerateGptResponse<
     costUsd: costUsd ?? undefined,
     durationMs,
   });
+
+  // 熔断器记录成功，重置连续失败计数
+  recordSuccess();
 
   // 成本告警：检查用户当日累计成本是否超阈值
   // 尽力而为，失败不阻塞返回
