@@ -149,6 +149,7 @@ function NewTaskForm({
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        requestId: crypto.randomUUID(),
       });
       if (response) {
         setResponse(response);
@@ -158,7 +159,29 @@ function NewTaskForm({
         err && typeof err === "object" && "statusCode" in err
           ? err.statusCode
           : undefined;
-      if (statusCode === 402) {
+      // 409 幂等冲突：同一 requestId 已被处理过
+      // 防止重复点击或网络重试导致重复扣费
+      if (statusCode === 409) {
+        const message =
+          err && typeof err === "object" && "message" in err
+            ? String(err.message)
+            : "请求已处理，请勿重复提交";
+        toast({
+          title: "提示",
+          description: message,
+        });
+      } else if (statusCode === 429) {
+        // 429 限流：用户调用过于频繁
+        const message =
+          err && typeof err === "object" && "message" in err
+            ? String(err.message)
+            : "请求过于频繁，请稍后重试";
+        toast({
+          title: "操作过于频繁",
+          description: message,
+          variant: "destructive",
+        });
+      } else if (statusCode === 402) {
         toast({
           title: "⚠️ You are out of credits!",
           style: {
