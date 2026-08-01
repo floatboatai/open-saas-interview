@@ -38,6 +38,8 @@ model GptResponse {
   userId                    String
 
   content                   String
+
+  aiCallLog                 AiCallLog?
 }
 
 /// AI 调用日志表
@@ -46,6 +48,7 @@ model GptResponse {
 model AiCallLog {
   id                        String          @id @default(uuid())
   createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @default(now()) @updatedAt
 
   user                      User            @relation(fields: [userId], references: [id])
   userId                    String
@@ -59,6 +62,16 @@ model AiCallLog {
   /// 'failed' 调用失败且已回滚额度
   /// 'refunded' 调用成功后因业务原因退款
   status                    String
+
+  /// 本次请求在 admission 时实际预扣的额度。订阅用户为 0。
+  /// 超时清理必须依据该不可变事实退款，不得读取用户当前订阅状态推断。
+  creditsCharged            Int             @default(0)
+
+  /// pending 请求租约到期时间。客户端超时早于该时间，清理任务只回收已过期租约。
+  leaseExpiresAt            DateTime?
+
+  /// 额度已原子退回的时间。与 failed/refunded 状态一起用于审计。
+  refundedAt                DateTime?
 
   /// OpenAI 返回的 token 用量（prompt + completion tokens 合计）
   /// 调用失败时为 null
@@ -84,9 +97,17 @@ model AiCallLog {
   /// 调用成功时为 null
   errorMessage              String?
 
-  /// 幂等键，由前端生成，防止重复点击或网络重试导致重复扣费
-  /// 同一 requestId 只会被处理一次，重复请求直接返回已存在结果
-  requestId                 String          @unique
+  /// 幂等键，由前端为一次逻辑请求生成并在未知结果重试时复用。
+  /// 唯一性按用户 + 操作隔离，避免跨租户冲突。
+  requestId                 String
+
+  /// 成功调用对应的业务结果，用于响应丢失后的幂等重放。
+  gptResponse               GptResponse?    @relation(fields: [gptResponseId], references: [id])
+  gptResponseId             String?         @unique
+
+  @@unique([userId, operation, requestId])
+  @@index([userId, status, createdAt])
+  @@index([status, leaseExpiresAt])
 }
 
 model Task {
