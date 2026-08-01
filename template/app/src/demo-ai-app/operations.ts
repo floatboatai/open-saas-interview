@@ -1,7 +1,6 @@
-import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError, prisma } from "wasp/server";
+import { env, HttpError } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
@@ -14,12 +13,46 @@ import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
+import {
+  AiCallOperation,
+  AiCallStatus,
+  createCallLog,
+  estimateCostUsd,
+} from "./callLog";
+import { deductCreditAtomic, refundCreditAtomic } from "./credits";
+import { checkIdempotency } from "./idempotency";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openAi = new OpenAI({
+  apiKey: env.OPENAI_API_KEY,
+  baseURL: process.env.OPENAI_BASE_URL,
+});
+
+/**
+ * 当前使用的 OpenAI 模型名
+ * 集中定义为常量避免魔法值，成本估算与调用共用
+ * 通过 OPENAI_BASE_URL 代理到 DeepSeek，使用 DeepSeek 自有模型名
+ */
+const GPT_MODEL = "deepseek-v4-flash";
+
+/**
+ * OpenAI 调用 token 用量
+ * 对应 completion.usage 字段，用于成本估算与日志记录
+ * cacheHitTokens / cacheMissTokens 为 DeepSeek 等兼容服务扩展字段
+ */
+interface GptUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** 缓存命中输入 token 数（DeepSeek 扩展字段，OpenAI 不返回） */
+  cacheHitTokens?: number;
+  /** 缓存未命中输入 token 数（DeepSeek 扩展字段） */
+  cacheMissTokens?: number;
+}
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
   hours: z.number(),
+  requestId: z.string().nonempty(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -35,10 +68,21 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
+  const { hours, requestId } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
+
+  // 幂等检查：同一 requestId 只处理一次
+  // 防止重复点击、网络重试导致重复扣费与重复调用 OpenAI
+  const idempotencyCheck = await checkIdempotency(requestId);
+  if (idempotencyCheck.exists) {
+    if (idempotencyCheck.status === AiCallStatus.Success) {
+      throw new HttpError(409, "该请求已处理完成，请勿重复提交");
+    }
+    throw new HttpError(409, "上次调用失败，请生成新请求后重试");
+  }
+
   const tasks = await context.entities.Task.findMany({
     where: {
       user: {
@@ -47,44 +91,12 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
-
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
-
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
+  // 订阅用户不扣额度，非订阅用户原子预扣 1 credit
+  // 预扣而非后扣：先扣再调 OpenAI，失败时回滚，彻底消除并发窗口
+  const userIsSubscribed = isUserSubscribed(context.user);
+  if (!userIsSubscribed) {
+    const deductResult = await deductCreditAtomic(context.user.id);
+    if (!deductResult.success) {
       throw new HttpError(
         402,
         "User has no subscription and is out of credits",
@@ -92,10 +104,84 @@ export const generateGptResponse: GenerateGptResponse<
     }
   }
 
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
+  // 调用 OpenAI 并计时，用于成本估算与耗时监控
+  const startTime = Date.now();
+  let gptCallResult: { schedule: GeneratedSchedule; usage: GptUsage } | null;
+  try {
+    gptCallResult = await generateScheduleWithGpt(tasks, hours);
+  } catch (error) {
+    // 调用异常：回滚额度并记失败日志，避免用户为失败调用买单
+    const durationMs = Date.now() - startTime;
+    const errorMessage =
+      error instanceof Error ? error.message : String(error);
+    if (!userIsSubscribed) {
+      await refundCreditAtomic(context.user.id);
+    }
+    await createCallLog({
+      userId: context.user.id,
+      operation: AiCallOperation.GenerateGptResponse,
+      requestId,
+      status: AiCallStatus.Failed,
+      durationMs,
+      errorMessage,
+    });
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
 
-  return generatedSchedule;
+  if (gptCallResult === null) {
+    // OpenAI 未返回有效结果：同样回滚额度并记失败日志
+    const durationMs = Date.now() - startTime;
+    if (!userIsSubscribed) {
+      await refundCreditAtomic(context.user.id);
+    }
+    await createCallLog({
+      userId: context.user.id,
+      operation: AiCallOperation.GenerateGptResponse,
+      requestId,
+      status: AiCallStatus.Failed,
+      durationMs,
+      errorMessage: "OpenAI returned no valid schedule",
+    });
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  // 成功：存储结果并记录成功日志（含 token 用量与估算成本）
+  const durationMs = Date.now() - startTime;
+  const { schedule, usage } = gptCallResult;
+  const costUsd = estimateCostUsd({
+    model: GPT_MODEL,
+    // 有缓存分档时用 cacheHit/cacheMiss，无缓存时 promptTokens 全算 cacheMiss
+    cacheHitTokens: usage.cacheHitTokens,
+    cacheMissTokens: usage.cacheMissTokens ?? usage.promptTokens,
+    completionTokens: usage.completionTokens,
+  });
+
+  await context.entities.GptResponse.create({
+    data: {
+      user: { connect: { id: context.user.id } },
+      content: JSON.stringify(schedule),
+    },
+  });
+
+  await createCallLog({
+    userId: context.user.id,
+    operation: AiCallOperation.GenerateGptResponse,
+    requestId,
+    status: AiCallStatus.Success,
+    tokensUsed: usage.totalTokens,
+    cacheHitTokens: usage.cacheHitTokens,
+    cacheMissTokens: usage.cacheMissTokens,
+    costUsd: costUsd ?? undefined,
+    durationMs,
+  });
+
+  return schedule;
 };
 
 function isUserSubscribed(user: User) {
@@ -243,14 +329,14 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<{ schedule: GeneratedSchedule; usage: GptUsage } | null> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
   }));
 
   const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: GPT_MODEL,
     messages: [
       {
         role: "system",
@@ -281,13 +367,30 @@ async function generateScheduleWithGpt(
       },
     },
     temperature: 1,
-  });
+    // DeepSeek 适配：显式禁用 thinking mode，否则 tool_choice 会失效
+    // thinking mode 与 tool_choice 互斥，function calling 场景必须关闭
+    // thinking 是 DeepSeek 扩展字段，as any 绕过 OpenAI SDK 严格类型
+    thinking: { type: "disabled" },
+  } as any);
 
   const gptResponse = completion.choices[0].message.tool_calls?.find(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  if (gptResponse === undefined) {
+    return null;
+  }
+
+  const schedule = generatedScheduleSchema.parse(JSON.parse(gptResponse));
+  // DeepSeek 扩展字段不在 OpenAI SDK 类型中，用类型断言安全访问
+  const rawUsage = completion.usage as Record<string, number | undefined> | undefined;
+  const usage: GptUsage = {
+    promptTokens: completion.usage?.prompt_tokens ?? 0,
+    completionTokens: completion.usage?.completion_tokens ?? 0,
+    totalTokens: completion.usage?.total_tokens ?? 0,
+    // DeepSeek 缓存字段：prompt_cache_hit_tokens / prompt_cache_miss_tokens
+    cacheHitTokens: rawUsage?.prompt_cache_hit_tokens,
+    cacheMissTokens: rawUsage?.prompt_cache_miss_tokens,
+  };
+  return { schedule, usage };
 }
