@@ -18,6 +18,7 @@ import {
   AiCallStatus,
   createCallLog,
   estimateCostUsd,
+  updateCallLogStatus,
 } from "./callLog";
 import { deductCreditAtomic, refundCreditAtomic } from "./credits";
 import { checkIdempotency } from "./idempotency";
@@ -84,6 +85,9 @@ export const generateGptResponse: GenerateGptResponse<
   // 防止重复点击、网络重试导致重复扣费与重复调用 OpenAI
   const idempotencyCheck = await checkIdempotency(requestId);
   if (idempotencyCheck.exists) {
+    if (idempotencyCheck.status === AiCallStatus.Pending) {
+      throw new HttpError(409, "上次请求仍在处理中，请稍后重试");
+    }
     if (idempotencyCheck.status === AiCallStatus.Success) {
       throw new HttpError(409, "该请求已处理完成，请勿重复提交");
     }
@@ -137,6 +141,15 @@ export const generateGptResponse: GenerateGptResponse<
     }
   }
 
+  // 创建 pending 日志：标记请求已进入处理中状态
+  // 若进程在此之后崩溃，超时回滚 Job 会发现 pending 记录并回滚额度
+  await createCallLog({
+    userId: context.user.id,
+    operation: AiCallOperation.GenerateGptResponse,
+    requestId,
+    status: AiCallStatus.Pending,
+  });
+
   // 调用 OpenAI 并计时，用于成本估算与耗时监控
   const startTime = Date.now();
   let gptCallResult: { schedule: GeneratedSchedule; usage: GptUsage } | null;
@@ -150,10 +163,7 @@ export const generateGptResponse: GenerateGptResponse<
     if (!userIsSubscribed) {
       await refundCreditAtomic(context.user.id);
     }
-    await createCallLog({
-      userId: context.user.id,
-      operation: AiCallOperation.GenerateGptResponse,
-      requestId,
+    await updateCallLogStatus(requestId, {
       status: AiCallStatus.Failed,
       durationMs,
       errorMessage,
@@ -171,10 +181,7 @@ export const generateGptResponse: GenerateGptResponse<
     if (!userIsSubscribed) {
       await refundCreditAtomic(context.user.id);
     }
-    await createCallLog({
-      userId: context.user.id,
-      operation: AiCallOperation.GenerateGptResponse,
-      requestId,
+    await updateCallLogStatus(requestId, {
       status: AiCallStatus.Failed,
       durationMs,
       errorMessage: "OpenAI returned no valid schedule",
@@ -204,10 +211,7 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  await createCallLog({
-    userId: context.user.id,
-    operation: AiCallOperation.GenerateGptResponse,
-    requestId,
+  await updateCallLogStatus(requestId, {
     status: AiCallStatus.Success,
     tokensUsed: usage.totalTokens,
     cacheHitTokens: usage.cacheHitTokens,

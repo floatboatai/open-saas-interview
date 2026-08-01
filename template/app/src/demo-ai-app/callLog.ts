@@ -14,11 +14,13 @@ import { prisma } from "wasp/server";
 /**
  * AI 调用状态常量集合
  * 对应 AiCallLog.status 字段，避免代码中出现魔法值
+ * - Pending: 额度已扣减，OpenAI 调用进行中，用于超时回滚 Job 识别崩溃请求
  * - Success: 调用成功完成，已扣减额度
  * - Failed: 调用失败，已回滚额度
  * - Refunded: 调用成功后因业务原因退款（预留，MVP 未使用）
  */
 export const AiCallStatus = {
+  Pending: "pending",
   Success: "success",
   Failed: "failed",
   Refunded: "refunded",
@@ -165,5 +167,52 @@ export async function createCallLog(params: CreateCallLogParams): Promise<void> 
     });
   } catch (error) {
     console.error("Failed to create AI call log:", error);
+  }
+}
+
+/**
+ * 日志状态更新参数
+ * 仅在状态从 pending 转为 success/failed 时使用，
+ * 补充 token 用量、成本、耗时、错误信息等字段
+ */
+export interface UpdateCallLogParams {
+  /** 目标状态 */
+  status: AiCallStatus;
+  tokensUsed?: number;
+  cacheHitTokens?: number;
+  cacheMissTokens?: number;
+  costUsd?: number;
+  durationMs?: number;
+  errorMessage?: string;
+}
+
+/**
+ * 按 requestId 更新日志状态与补充字段
+ *
+ * 用于 pending → success/failed 的状态转换。
+ * 采用"尽力而为"策略：DB 更新失败时仅 console.error，不抛异常。
+ *
+ * @param requestId 幂等键，定位待更新的日志记录
+ * @param params 更新参数
+ */
+export async function updateCallLogStatus(
+  requestId: string,
+  params: UpdateCallLogParams,
+): Promise<void> {
+  try {
+    await prisma.aiCallLog.update({
+      where: { requestId },
+      data: {
+        status: params.status,
+        tokensUsed: params.tokensUsed ?? null,
+        cacheHitTokens: params.cacheHitTokens ?? null,
+        cacheMissTokens: params.cacheMissTokens ?? null,
+        costUsd: params.costUsd ?? null,
+        durationMs: params.durationMs ?? null,
+        errorMessage: params.errorMessage ?? null,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to update AI call log:", error);
   }
 }
