@@ -530,6 +530,22 @@ describe("Prisma AI usage store", () => {
       }),
     ).rejects.toBeInstanceOf(AiUsageInvariantError);
   });
+
+  it("lets the owning attempt recover ownership after its lease expires", async () => {
+    const user = await createUser({ credits: 1 });
+    const admission = expectNew(await store.admit(admissionInput(user.id)));
+    await claim(admission, user.id, "attempt-1");
+    await db.aiCall.update({
+      where: { id: admission.callId },
+      data: { leaseExpiresAt: new Date(Date.now() - 60_000) },
+    });
+
+    // A lost acknowledgement retry from the owning attempt still recovers it.
+    await expect(claim(admission, user.id, "attempt-1")).resolves.toBe(true);
+    // A competing attempt still cannot obtain ownership.
+    await expect(claim(admission, user.id, "attempt-2")).resolves.toBe(false);
+    await expectCredits(user.id, 0);
+  });
 });
 
 function admissionInput(

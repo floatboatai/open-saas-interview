@@ -231,9 +231,15 @@ export async function generateSchedule(
     preparedCall.quote,
   );
 
+  const costOverrunMicros = Math.max(
+    0,
+    cost.actualCostMicros - preparedCall.quote.reservedCostMicros,
+  );
   await recordSafely(dependencies.telemetry, {
+    // An overrun means the reservation under-estimated the actual usage, which
+    // is a cost-control anomaly worth surfacing above the default info level.
     name: "ai.call.succeeded",
-    level: "info",
+    level: costOverrunMicros > 0 ? "warn" : "info",
     userId: input.userId,
     requestId: input.requestId,
     callId: admission.callId,
@@ -241,10 +247,7 @@ export async function generateSchedule(
     ...telemetryMetadata(providerOutcome.metadata),
     reservedCostMicros: preparedCall.quote.reservedCostMicros,
     actualCostMicros: cost.actualCostMicros,
-    costOverrunMicros: Math.max(
-      0,
-      cost.actualCostMicros - preparedCall.quote.reservedCostMicros,
-    ),
+    costOverrunMicros,
     costEstimated: cost.costEstimated,
   });
   return providerOutcome.schedule;

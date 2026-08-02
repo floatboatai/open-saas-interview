@@ -181,14 +181,18 @@ export class PrismaAiUsageStore implements AiUsageStore {
           leaseExpiresAt: true,
         },
       });
-      if (!call || call.leaseExpiresAt <= now) return false;
+      if (!call) return false;
 
+      // The owning attempt keeps ownership even after the lease expires, so a
+      // lost database acknowledgement can recover the attempt by retrying
+      // while a competing attempt still cannot obtain it.
       if (
         call.status === "PROVIDER_STARTED" &&
         call.providerAttemptId === input.attemptId
       ) {
         return true;
       }
+      if (call.leaseExpiresAt <= now) return false;
       if (call.status !== "RESERVED" || call.providerAttemptId !== null) {
         return false;
       }
