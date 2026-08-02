@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -25,12 +25,15 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import { shouldRetainAiRequestId } from "./ai-usage/domain/clientRequestPolicy";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
   TaskItem,
   TaskPriority,
 } from "./schedule";
+
+const ACTIVE_SCHEDULE_REQUEST_KEY = "demo-ai-app.active-schedule-request";
 
 export function DemoAppPage() {
   return (
@@ -129,9 +132,15 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const activeRequestId = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+
+  const clearActiveRequest = () => {
+    activeRequestId.current = null;
+    window.sessionStorage.removeItem(ACTIVE_SCHEDULE_REQUEST_KEY);
+  };
 
   const handleSubmit = async () => {
     try {
@@ -145,19 +154,30 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    const requestId =
+      activeRequestId.current ??
+      window.sessionStorage.getItem(ACTIVE_SCHEDULE_REQUEST_KEY) ??
+      crypto.randomUUID();
+    activeRequestId.current = requestId;
+    window.sessionStorage.setItem(ACTIVE_SCHEDULE_REQUEST_KEY, requestId);
     try {
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        requestId,
       });
       if (response) {
         setResponse(response);
       }
+      clearActiveRequest();
     } catch (err) {
-      const statusCode =
-        err && typeof err === "object" && "statusCode" in err
-          ? err.statusCode
-          : undefined;
+      const { statusCode, errorCode, retryAfterSeconds } =
+        getHttpErrorDetails(err);
+
+      if (statusCode !== undefined && !shouldRetainAiRequestId(errorCode)) {
+        clearActiveRequest();
+      }
+
       if (statusCode === 402) {
         toast({
           title: "⚠️ You are out of credits!",
@@ -174,6 +194,46 @@ function NewTaskForm({
               </Link>
             </ToastAction>
           ),
+        });
+      } else if (errorCode === "OUTCOME_UNKNOWN") {
+        toast({
+          title: "Provider outcome unknown",
+          description:
+            "This request may already have been charged. Starting again can create a second charge.",
+          variant: "destructive",
+          action: (
+            <ToastAction
+              altText="Allow a new AI request"
+              onClick={clearActiveRequest}
+            >
+              Allow new request
+            </ToastAction>
+          ),
+        });
+      } else if (errorCode === "PROVIDER_RATE_LIMITED") {
+        toast({
+          title: "AI provider is busy",
+          description: retryAfterSeconds
+            ? `Try again in ${retryAfterSeconds} seconds.`
+            : "Wait before trying this request again.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Too many AI requests",
+          description: retryAfterSeconds
+            ? `Try again in ${retryAfterSeconds} seconds.`
+            : "Wait for the current request to finish and try again.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "Request already exists",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Wait for the current request to finish.",
+          variant: "destructive",
         });
       } else {
         toast({
@@ -289,6 +349,36 @@ function NewTaskForm({
       )}
     </div>
   );
+}
+
+function getHttpErrorDetails(error: unknown): {
+  statusCode?: number;
+  errorCode?: string;
+  retryAfterSeconds?: number;
+} {
+  if (!isRecord(error)) return {};
+
+  const statusCode =
+    typeof error.statusCode === "number" ? error.statusCode : undefined;
+  const responseBody = isRecord(error.data) ? error.data : undefined;
+  const details =
+    responseBody && isRecord(responseBody.data)
+      ? responseBody.data
+      : responseBody;
+
+  return {
+    statusCode,
+    errorCode:
+      details && typeof details.code === "string" ? details.code : undefined,
+    retryAfterSeconds:
+      details && typeof details.retryAfterSeconds === "number"
+        ? details.retryAfterSeconds
+        : undefined,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 type TodoProps = Pick<Task, "id" | "isDone" | "description" | "time">;
