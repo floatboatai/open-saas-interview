@@ -1,0 +1,96 @@
+--- template/app/migrations/20260801023045_add_ai_usage_controls/migration.sql
++++ opensaas-sh/app/migrations/20260801023045_add_ai_usage_controls/migration.sql
+@@ -0,0 +1,93 @@
++-- CreateEnum
++CREATE TYPE "AiCallStatus" AS ENUM ('RESERVED', 'PROVIDER_STARTED', 'SUCCEEDED', 'FAILED', 'OUTCOME_UNKNOWN');
++
++-- AlterTable
++ALTER TABLE "GptResponse" ADD COLUMN "aiCallId" TEXT;
++
++-- CreateTable
++CREATE TABLE "AiBudget" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "userId" TEXT NOT NULL,
++    "periodStart" TIMESTAMP(3) NOT NULL,
++    "limitMicros" INTEGER NOT NULL,
++    "reservedMicros" INTEGER NOT NULL DEFAULT 0,
++    "spentMicros" INTEGER NOT NULL DEFAULT 0,
++
++    CONSTRAINT "AiBudget_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateTable
++CREATE TABLE "AiCall" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "userId" TEXT NOT NULL,
++    "operation" TEXT NOT NULL,
++    "requestId" TEXT NOT NULL,
++    "requestHash" TEXT NOT NULL,
++    "status" "AiCallStatus" NOT NULL DEFAULT 'RESERVED',
++    "creditReserved" BOOLEAN NOT NULL DEFAULT false,
++    "creditCharged" BOOLEAN NOT NULL DEFAULT false,
++    "providerAttemptId" TEXT,
++    "providerStartedAt" TIMESTAMP(3),
++    "leaseExpiresAt" TIMESTAMP(3) NOT NULL,
++    "completedAt" TIMESTAMP(3),
++    "budgetId" TEXT NOT NULL,
++    "pricingVersion" TEXT NOT NULL,
++    "inputPriceMicrosPerMillion" INTEGER NOT NULL,
++    "cachedInputPriceMicrosPerMillion" INTEGER NOT NULL,
++    "outputPriceMicrosPerMillion" INTEGER NOT NULL,
++    "reservedCostMicros" INTEGER NOT NULL,
++    "actualCostMicros" INTEGER,
++    "costEstimated" BOOLEAN NOT NULL DEFAULT false,
++    "costOverrunMicros" INTEGER NOT NULL DEFAULT 0,
++    "model" TEXT,
++    "providerRequestId" TEXT,
++    "providerResponseId" TEXT,
++    "promptTokens" INTEGER,
++    "cachedPromptTokens" INTEGER,
++    "completionTokens" INTEGER,
++    "totalTokens" INTEGER,
++    "latencyMs" INTEGER,
++    "errorCode" TEXT,
++
++    CONSTRAINT "AiCall_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateIndex
++CREATE INDEX "AiBudget_periodStart_idx" ON "AiBudget"("periodStart");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiBudget_userId_periodStart_key" ON "AiBudget"("userId", "periodStart");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_createdAt_idx" ON "AiCall"("userId", "createdAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_operation_createdAt_idx" ON "AiCall"("userId", "operation", "createdAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_operation_status_leaseExpiresAt_idx" ON "AiCall"("userId", "operation", "status", "leaseExpiresAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_status_leaseExpiresAt_idx" ON "AiCall"("status", "leaseExpiresAt");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiCall_userId_operation_requestId_key" ON "AiCall"("userId", "operation", "requestId");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "GptResponse_aiCallId_key" ON "GptResponse"("aiCallId");
++
++-- AddForeignKey
++ALTER TABLE "GptResponse" ADD CONSTRAINT "GptResponse_aiCallId_fkey" FOREIGN KEY ("aiCallId") REFERENCES "AiCall"("id") ON DELETE SET NULL ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "AiBudget" ADD CONSTRAINT "AiBudget_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_budgetId_fkey" FOREIGN KEY ("budgetId") REFERENCES "AiBudget"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
