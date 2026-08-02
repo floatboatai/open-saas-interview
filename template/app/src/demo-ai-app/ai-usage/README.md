@@ -7,24 +7,10 @@ invariant is:
 > No provider call starts until idempotency, rate, concurrency, product credit,
 > and provider budget admission commit in one PostgreSQL transaction.
 
-## Read Order
+## Architecture
 
-Read only what the task needs, in this order:
-
-1. [Chinese code guide](docs/CODE_GUIDE.zh-CN.md) for a package-by-package and
-   file-by-file walkthrough from a Java developer's perspective.
-2. [Maintainer context](docs/CONTEXT.md) for scope, invariants, file ownership,
-   and known gaps.
-3. [Architecture](docs/ARCHITECTURE.md) for request flow, state transitions,
-   transaction boundaries, and failure semantics.
-4. [Decisions](docs/DECISIONS.md) before changing persistence, billing,
-   provider ownership, or layering.
-5. [Runbook](docs/RUNBOOK.md) for telemetry, database inspection, and incident
-   handling.
-6. [Testing](docs/TESTING.md) for the test matrix and verification commands.
-
-AI coding tools must also follow [AGENTS.md](AGENTS.md), which defines the
-module-specific handoff and documentation update contract.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the request flow, the call
+state machine, transaction boundaries, and failure semantics.
 
 ## Boundaries
 
@@ -59,22 +45,3 @@ behavior:
 
 Do not copy live limit or price values into new documents. Link to the owning
 source so a future change has one authoritative value.
-
-## Documentation Contract
-
-Every behavior change must update the corresponding code, tests, and document
-in the same change:
-
-| Change                                 | Required documentation                              |
-| -------------------------------------- | --------------------------------------------------- |
-| State or settlement semantics          | `ARCHITECTURE.md`, `DECISIONS.md`, `RUNBOOK.md`     |
-| Limit, model, or price policy          | `CONTEXT.md`, and an ADR when the rationale changes |
-| Telemetry event or incident behavior   | `RUNBOOK.md`                                        |
-| Admin projection or dashboard field    | `CONTEXT.md`, `ARCHITECTURE.md`, `RUNBOOK.md`       |
-| New adapter or dependency              | `ARCHITECTURE.md`, `DECISIONS.md`                   |
-| New test layer or verification command | `TESTING.md`                                        |
-| New limitation or completed follow-up  | `CONTEXT.md`                                        |
-
-The server test suite includes a documentation contract test. It verifies that
-the index remains complete and that schema states and telemetry events are
-represented in the operational documentation.

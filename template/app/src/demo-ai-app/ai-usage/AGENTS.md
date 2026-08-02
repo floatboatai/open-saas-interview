@@ -5,12 +5,10 @@ These instructions apply to every file under this directory. The parent
 
 ## Before Editing
 
-1. Read `README.md` and `docs/CONTEXT.md`.
+1. Read `README.md`.
 2. Read `docs/ARCHITECTURE.md` before changing request flow, transactions,
    state, retries, or billing.
-3. Read `docs/DECISIONS.md` before introducing Redis, a queue, a new provider,
-   or a different persistence strategy.
-4. Read the relevant production file and its closest test. Documentation is not
+3. Read the relevant production file and its closest test. Documentation is not
    a substitute for code inspection.
 
 ## Non-Negotiable Invariants
@@ -26,21 +24,14 @@ These instructions apply to every file under this directory. The parent
   credentials.
 - Telemetry failure must not change billing or the user-visible result.
 
-If a requirement conflicts with an invariant, stop and record a replacement
-decision in `docs/DECISIONS.md` before implementing it.
-
 ## Change And Handoff Contract
 
 After changing behavior:
 
 1. Add or update the lowest-cost test that proves the behavior. Use a real
    PostgreSQL integration test for transaction or race guarantees.
-2. Update the document selected by the matrix in `README.md`.
-3. Update `docs/CONTEXT.md` when the implemented scope, known gaps, or next
-   steps change.
-4. Run the checks in `docs/TESTING.md` and leave the worktree in an explainable
-   state.
-5. In the handoff, state what changed, what was verified, and what remains. Do
+2. Run the server test suite and leave the worktree in an explainable state.
+3. In the handoff, state what changed, what was verified, and what remains. Do
    not claim a check passed unless it ran in the current worktree.
 
 ## Source Ownership
