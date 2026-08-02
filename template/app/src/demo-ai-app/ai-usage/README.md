@@ -11,15 +11,17 @@ invariant is:
 
 Read only what the task needs, in this order:
 
-1. [Maintainer context](docs/CONTEXT.md) for scope, invariants, file ownership,
+1. [Chinese code guide](docs/CODE_GUIDE.zh-CN.md) for a package-by-package and
+   file-by-file walkthrough from a Java developer's perspective.
+2. [Maintainer context](docs/CONTEXT.md) for scope, invariants, file ownership,
    and known gaps.
-2. [Architecture](docs/ARCHITECTURE.md) for request flow, state transitions,
+3. [Architecture](docs/ARCHITECTURE.md) for request flow, state transitions,
    transaction boundaries, and failure semantics.
-3. [Decisions](docs/DECISIONS.md) before changing persistence, billing,
+4. [Decisions](docs/DECISIONS.md) before changing persistence, billing,
    provider ownership, or layering.
-4. [Runbook](docs/RUNBOOK.md) for telemetry, database inspection, and incident
+5. [Runbook](docs/RUNBOOK.md) for telemetry, database inspection, and incident
    handling.
-5. [Testing](docs/TESTING.md) for the test matrix and verification commands.
+6. [Testing](docs/TESTING.md) for the test matrix and verification commands.
 
 AI coding tools must also follow [AGENTS.md](AGENTS.md), which defines the
 module-specific handoff and documentation update contract.

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const moduleDirectory = fileURLToPath(new URL(".", import.meta.url));
 
 const requiredDocuments = [
+  "CODE_GUIDE.zh-CN.md",
   "CONTEXT.md",
   "ARCHITECTURE.md",
   "DECISIONS.md",
