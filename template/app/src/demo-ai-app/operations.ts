@@ -1,7 +1,5 @@
-import type { PrismaPromise } from "@prisma/client";
-import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError, prisma } from "wasp/server";
+import type { GptResponse, Task } from "wasp/entities";
+import { HttpError } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
@@ -11,15 +9,33 @@ import type {
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
-import { SubscriptionStatus } from "../payment/plans";
+import { AI_INPUT_TOKEN_LIMIT } from "../ai-spend-guard/constants";
+import { quoteGenerateGptResponse } from "../ai-spend-guard/cost";
+import {
+  admitAiCall,
+  claimAiCall,
+  defaultAdmissionInput,
+  settleAiCallFailure,
+  settleAiCallSuccess,
+} from "../ai-spend-guard/guard";
+import {
+  AiSettlementError,
+  executeClaimedSchedule,
+} from "../ai-spend-guard/orchestrate";
+import { AiProviderError, OpenAiProvider } from "../ai-spend-guard/provider";
+import {
+  hashScheduleRequest,
+  snapshotScheduleRequest,
+} from "../ai-spend-guard/request";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openAiProvider = new OpenAiProvider();
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
-  hours: z.number(),
+  hours: z.number().finite().positive().max(24),
+  requestId: z.string().uuid(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -32,78 +48,88 @@ export const generateGptResponse: GenerateGptResponse<
     throw new HttpError(
       401,
       "Only authenticated users are allowed to perform this operation",
+      { code: "AI_AUTH_REQUIRED" },
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
+  const { hours, requestId } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
   const tasks = await context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
+    where: { user: { id: context.user.id } },
   });
-
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
+  const request = snapshotScheduleRequest(tasks, hours);
+  // UTF-8 bytes are a deliberately conservative token upper bound. Reserve room
+  // for the system message and tool schema without storing task text in AiCall.
+  if (
+    Buffer.byteLength(JSON.stringify(request), "utf8") + 2_048 >
+    AI_INPUT_TOKEN_LIMIT
+  ) {
+    throw new HttpError(413, "Task input is too large for AI generation", {
+      code: "AI_INPUT_TOO_LARGE",
+      inputTokenLimit: AI_INPUT_TOKEN_LIMIT,
+    });
   }
 
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
+  const quote = quoteGenerateGptResponse();
+  const admission = await admitAiCall(
+    defaultAdmissionInput({
+      userId: context.user.id,
+      idempotencyKey: requestId,
+      requestHash: hashScheduleRequest(request),
+      pricingVersion: quote.pricingVersion,
+      reservedMicroUsd: quote.reservedMicroUsd,
+    }),
+  );
+  if (admission.kind === "replay") {
+    return generatedScheduleSchema.parse(JSON.parse(admission.responseContent));
+  }
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
+  const claim = await claimAiCall(admission.aiCallId);
+  try {
+    // The provider call is outside every database transaction and is never retried.
+    return await executeClaimedSchedule({
+      provider: openAiProvider,
+      request,
+      aiCallId: admission.aiCallId,
+      providerAttemptId: claim.providerAttemptId,
+      settleSuccess: settleAiCallSuccess,
+      settleFailure: settleAiCallFailure,
+    });
+  } catch (error) {
+    if (error instanceof AiSettlementError) {
+      // If provider success could not be settled, keep PROVIDER_STARTED so stale
+      // recovery conservatively charges the reservation.
       throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
+        503,
+        "AI result settlement is temporarily unavailable",
+        { code: "AI_SETTLEMENT_UNAVAILABLE" },
       );
     }
+    const providerError =
+      error instanceof AiProviderError
+        ? error
+        : new AiProviderError(
+            error instanceof Error ? error.message : "Unknown provider error",
+            "ambiguous",
+            "AI_PROVIDER_UNKNOWN",
+          );
+    throw new HttpError(
+      providerError.kind === "ambiguous" ? 503 : 502,
+      providerError.kind === "ambiguous"
+        ? "The AI provider outcome is unknown"
+        : "AI provider request failed",
+      {
+        code:
+          providerError.kind === "ambiguous"
+            ? "AI_OUTCOME_UNKNOWN"
+            : providerError.code,
+        failureKind: providerError.kind,
+      },
+    );
   }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
-  return generatedSchedule;
 };
-
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),
@@ -124,14 +150,12 @@ export const createTask: CreateTask<CreateTaskInput, Task> = async (
     rawArgs,
   );
 
-  const task = await context.entities.Task.create({
+  return context.entities.Task.create({
     data: {
       description,
       user: { connect: { id: context.user.id } },
     },
   });
-
-  return task;
 };
 
 const updateTaskInputSchema = z.object({
@@ -155,20 +179,10 @@ export const updateTask: UpdateTask<UpdateTaskInput, Task> = async (
     rawArgs,
   );
 
-  const task = await context.entities.Task.update({
-    where: {
-      id,
-      user: {
-        id: context.user.id,
-      },
-    },
-    data: {
-      isDone,
-      time,
-    },
+  return context.entities.Task.update({
+    where: { id, user: { id: context.user.id } },
+    data: { isDone, time },
   });
-
-  return task;
 };
 
 const deleteTaskInputSchema = z.object({
@@ -190,16 +204,9 @@ export const deleteTask: DeleteTask<DeleteTaskInput, Task> = async (
     rawArgs,
   );
 
-  const task = await context.entities.Task.delete({
-    where: {
-      id,
-      user: {
-        id: context.user.id,
-      },
-    },
+  return context.entities.Task.delete({
+    where: { id, user: { id: context.user.id } },
   });
-
-  return task;
 };
 //#endregion
 
@@ -212,11 +219,7 @@ export const getGptResponses: GetGptResponses<void, GptResponse[]> = async (
     throw new HttpError(401);
   }
   return context.entities.GptResponse.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
+    where: { user: { id: context.user.id } },
   });
 };
 
@@ -228,66 +231,8 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
     throw new HttpError(401);
   }
   return context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
-    orderBy: {
-      createdAt: "desc",
-    },
+    where: { user: { id: context.user.id } },
+    orderBy: { createdAt: "desc" },
   });
 };
 //#endregion
-
-async function generateScheduleWithGpt(
-  tasks: Task[],
-  hours: number,
-): Promise<GeneratedSchedule | null> {
-  const parsedTasks = tasks.map(({ description, time }) => ({
-    description,
-    time,
-  }));
-
-  const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
-    messages: [
-      {
-        role: "system",
-        content:
-          "you are an expert daily planner. you will be given a list of main tasks and an estimated time to complete each task. You will also receive the total amount of hours to be worked that day. Your job is to return a detailed plan of how to achieve those tasks by breaking each task down into at least 3 subtasks each. MAKE SURE TO ALWAYS CREATE AT LEAST 3 SUBTASKS FOR EACH MAIN TASK PROVIDED BY THE USER! YOU WILL BE REWARDED IF YOU DO.",
-      },
-      {
-        role: "user",
-        content: `I will work ${hours} hours today. Here are the tasks I have to complete: ${JSON.stringify(
-          parsedTasks,
-        )}. Please help me plan my day by breaking the tasks down into actionable subtasks with time and priority status.`,
-      },
-    ],
-    tools: [
-      {
-        type: "function",
-        function: {
-          name: "parseTodaysSchedule",
-          description: "parses the days tasks and returns a schedule",
-          parameters: z.toJSONSchema(generatedScheduleSchema),
-        },
-      },
-    ],
-    tool_choice: {
-      type: "function",
-      function: {
-        name: "parseTodaysSchedule",
-      },
-    },
-    temperature: 1,
-  });
-
-  const gptResponse = completion.choices[0].message.tool_calls?.find(
-    (call) => call.type === "function",
-  )?.function.arguments;
-
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
-}

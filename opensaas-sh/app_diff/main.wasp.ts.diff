@@ -8,7 +8,7 @@
  import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
  
  import { adminSpec } from "./src/admin/admin.wasp";
-@@ -12,6 +11,7 @@
+@@ -13,6 +12,7 @@
  import { head } from "./src/client/head.wasp";
  import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
  import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
@@ -16,7 +16,7 @@
  import { paymentSpec } from "./src/payment/payment.wasp";
  import { emailSender } from "./src/server/emailSender.wasp";
  import { userSpec } from "./src/user/user.wasp";
-@@ -19,7 +19,7 @@
+@@ -20,7 +20,7 @@
  export default app({
    name: "OpenSaaS",
    wasp: { version: "^0.25.0" },
@@ -25,7 +25,7 @@
    head,
    auth: authConfig,
    db: {
-@@ -37,10 +37,9 @@
+@@ -38,10 +38,9 @@
    },
    emailSender,
    spec: [
@@ -37,4 +37,4 @@
 +    landingPage,
      authSpec,
      userSpec,
-     demoAiAppSpec,
+     aiSpendGuardSpec,

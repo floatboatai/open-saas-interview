@@ -1,6 +1,7 @@
 import { defineEnvValidationSchema } from "wasp/env";
 
 import * as z from "zod";
+import { aiSpendGuardEnvSchema } from "./ai-spend-guard/env";
 import { googleAnalyticsEnvSchema, plausibleEnvSchema } from "./analytics/env";
 import { authEnvSchema } from "./auth/env";
 import { demoAiAppEnvSchema } from "./demo-ai-app/env";
@@ -19,6 +20,7 @@ import { stripeEnvSchema } from "./payment/stripe/env";
 export const serverEnvValidationSchema = defineEnvValidationSchema(
   z.object({
     ...authEnvSchema.shape,
+    ...aiSpendGuardEnvSchema.shape,
     ...stripeEnvSchema.shape,
     ...lemonSqueezyEnvSchema.shape,
     ...polarEnvSchema.shape,

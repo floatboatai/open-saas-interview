@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -31,6 +31,35 @@ import type {
   TaskItem,
   TaskPriority,
 } from "./schedule";
+
+function getAiClientError(error: unknown): {
+  statusCode?: number;
+  code?: string;
+} {
+  if (!error || typeof error !== "object") {
+    return {};
+  }
+  const candidate = error as {
+    statusCode?: unknown;
+    code?: unknown;
+    data?: { code?: unknown };
+    response?: { data?: { code?: unknown }; status?: unknown };
+  };
+  const statusCode =
+    typeof candidate.statusCode === "number"
+      ? candidate.statusCode
+      : typeof candidate.response?.status === "number"
+        ? candidate.response.status
+        : undefined;
+  const nestedCode = candidate.data?.code ?? candidate.response?.data?.code;
+  const code =
+    typeof nestedCode === "string"
+      ? nestedCode
+      : typeof candidate.code === "string"
+        ? candidate.code
+        : undefined;
+  return { statusCode, code };
+}
 
 export function DemoAppPage() {
   return (
@@ -129,6 +158,7 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const pendingRequestId = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -145,25 +175,35 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    const requestId = pendingRequestId.current ?? crypto.randomUUID();
+    pendingRequestId.current = requestId;
     try {
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        requestId,
       });
       if (response) {
         setResponse(response);
+        pendingRequestId.current = null;
       }
     } catch (err) {
-      const statusCode =
-        err && typeof err === "object" && "statusCode" in err
-          ? err.statusCode
-          : undefined;
+      const { statusCode, code } = getAiClientError(err);
+      const preserveRequestId =
+        statusCode === undefined ||
+        code === "AI_REQUEST_IN_PROGRESS" ||
+        code === "AI_OUTCOME_UNKNOWN" ||
+        code === "AI_SETTLEMENT_UNAVAILABLE";
+      if (!preserveRequestId) {
+        pendingRequestId.current = null;
+      }
+
       if (statusCode === 402) {
         toast({
-          title: "⚠️ You are out of credits!",
-          style: {
-            minWidth: "400px",
-          },
+          title: "You are out of credits",
+          description:
+            "Buy credits or subscribe before generating another plan.",
+          style: { minWidth: "400px" },
           action: (
             <ToastAction
               altText="Go to pricing page to buy credits/subscription"
@@ -175,9 +215,41 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 409) {
+        toast({
+          title: "AI request already in progress",
+          description:
+            code === "AI_IDEMPOTENCY_CONFLICT"
+              ? "The pending request no longer matches these tasks. Try again after it finishes."
+              : "Wait briefly, then retry. The same request will be resumed safely.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "AI is temporarily limited",
+          description:
+            code?.includes("BUDGET") === true
+              ? "The AI budget is currently exhausted."
+              : "Too many requests. Please wait and try again.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 503) {
+        toast({
+          title:
+            code === "AI_OUTCOME_UNKNOWN"
+              ? "AI outcome is still unknown"
+              : "AI is temporarily unavailable",
+          description:
+            code === "AI_OUTCOME_UNKNOWN"
+              ? "Do not start a new request. Retry later to check this same request."
+              : code === "AI_SETTLEMENT_UNAVAILABLE"
+                ? "The provider returned, but saving is delayed. Retry safely with the same request."
+                : "The administrator may have disabled AI, or settlement is unavailable.",
+          variant: "destructive",
+        });
       } else {
         toast({
-          title: "Error",
+          title: "AI request failed",
           description:
             err instanceof Error ? err.message : "Something went wrong",
           variant: "destructive",
