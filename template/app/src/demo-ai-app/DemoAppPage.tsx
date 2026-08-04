@@ -1,17 +1,36 @@
 import { type Task } from "wasp/entities";
 
 import {
+  convertAnimationToVideo,
   createTask,
   deleteTask,
   generateGptResponse,
+  generateHtmlAnimation,
   getAllTasksByUser,
+  getUserCredits,
+  getVideoTaskStatus,
+  optimizePrompt,
+  retryVideoConversion,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Download,
+  Film,
+  Loader2,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+  Zap,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -25,6 +44,7 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import type { OptimizedPromptResult } from "./operations";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
@@ -36,6 +56,7 @@ export function DemoAppPage() {
   return (
     <div className="py-10 lg:mt-10">
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
+        <CreditBalancePanel />
         <div className="mx-auto max-w-4xl text-center">
           <h2 className="text-foreground mt-2 text-4xl font-bold tracking-tight sm:text-5xl">
             <span className="text-primary">AI</span> Day Scheduler
@@ -50,9 +71,40 @@ export function DemoAppPage() {
         <Card className="bg-muted/10 my-8">
           <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
             <NewTaskForm handleCreateTask={createTask} />
+            <HtmlAnimationSection />
           </CardContent>
         </Card>
         {/* end AI-powered Todo List */}
+      </div>
+    </div>
+  );
+}
+
+function CreditBalancePanel() {
+  const { data: userCredits, isLoading } = useQuery(getUserCredits);
+
+  return (
+    <div className="mx-auto mb-6 max-w-4xl rounded-lg border border-primary/20 bg-primary/5 p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+      <div className="flex items-center gap-2">
+        <div className="rounded-full bg-primary/10 p-2 text-primary">
+          <Zap className="h-5 w-5 fill-current" />
+        </div>
+        <div>
+          <h4 className="text-sm font-semibold text-foreground">
+            AI Credits & Rate Limit (AI 剩余额度)
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            Cost Rules: Prompt Optimize (1⚡), Schedule Gen (2⚡), Animation Gen (3⚡), Video Export (5⚡)
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 bg-background px-3 py-1.5 rounded-md border text-sm font-bold text-primary">
+        <span>Balance:</span>
+        {isLoading ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <span className="text-base font-extrabold">{userCredits?.balance ?? 100} ⚡</span>
+        )}
       </div>
     </div>
   );
@@ -129,14 +181,49 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
+  const [optimizedResult, setOptimizedResult] = useState<OptimizedPromptResult | null>(null);
+  const [showOptimizationModal, setShowOptimizationModal] = useState<boolean>(false);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+
+  const handleOptimizePrompt = async () => {
+    if (!description.trim()) return;
+    try {
+      setIsOptimizing(true);
+      const result = await optimizePrompt({ prompt: description });
+      if (result) {
+        setOptimizedResult(result);
+        setShowOptimizationModal(true);
+      }
+    } catch (err) {
+      toast({
+        title: "Prompt Optimization Failed",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsOptimizing(false);
+    }
+  };
+
+  const handleApplyOptimizedPrompt = () => {
+    if (optimizedResult) {
+      setDescription(optimizedResult.optimizedPrompt);
+      setShowOptimizationModal(false);
+      toast({
+        title: "Prompt Updated",
+        description: "Optimized prompt has been applied to input box.",
+      });
+    }
+  };
 
   const handleSubmit = async () => {
     try {
       await handleCreateTask({ description });
       setDescription("");
+      setShowOptimizationModal(false);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Something went wrong";
@@ -196,7 +283,7 @@ function NewTaskForm({
             type="text"
             id="description"
             className="flex-1"
-            placeholder="Enter task description"
+            placeholder="Enter task description or prompt"
             value={description}
             onChange={(e) => setDescription(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -207,6 +294,26 @@ function NewTaskForm({
           />
           <Button
             type="button"
+            onClick={handleOptimizePrompt}
+            disabled={!description || isOptimizing}
+            variant="outline"
+            size="default"
+            className="gap-1 border-primary/40 text-primary hover:bg-primary/10"
+          >
+            {isOptimizing ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Optimizing...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" />
+                Optimize Prompt
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
             onClick={handleSubmit}
             disabled={!description}
             variant="default"
@@ -215,6 +322,96 @@ function NewTaskForm({
             Add Task
           </Button>
         </div>
+
+        {showOptimizationModal && optimizedResult && (
+          <Card className="border-primary/30 bg-primary/5 mt-4 p-5">
+            <CardHeader className="p-0 pb-3">
+              <CardTitle className="text-primary flex items-center justify-between text-base font-semibold">
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5" />
+                  Prompt Optimization Comparison (Prompt 优化前后对比)
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  onClick={() => setShowOptimizationModal(false)}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 p-0">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {/* Original Prompt */}
+                <div className="bg-background rounded-lg border p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      Original Prompt (原始)
+                    </span>
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                      Score: {optimizedResult.originalScore}/100
+                    </span>
+                  </div>
+                  <p className="text-sm text-foreground whitespace-pre-wrap">
+                    {optimizedResult.originalPrompt}
+                  </p>
+                </div>
+
+                {/* Optimized Prompt */}
+                <div className="bg-background rounded-lg border-2 border-primary/50 p-3 shadow-sm">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">
+                      Optimized Prompt (优化后)
+                    </span>
+                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                      Score: {optimizedResult.optimizedScore}/100
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-foreground whitespace-pre-wrap">
+                    {optimizedResult.optimizedPrompt}
+                  </p>
+                </div>
+              </div>
+
+              {/* Improvements */}
+              {optimizedResult.improvements.length > 0 && (
+                <div className="rounded-md bg-muted/40 p-3 text-xs">
+                  <span className="font-semibold text-foreground">
+                    Improvements Made (优化改进点):
+                  </span>
+                  <ul className="mt-1 list-disc pl-4 space-y-1 text-muted-foreground">
+                    {optimizedResult.improvements.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowOptimizationModal(false)}
+                >
+                  Keep Original (保留原始)
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={handleApplyOptimizedPrompt}
+                  className="gap-1"
+                >
+                  <Check className="h-4 w-4" />
+                  Use Optimized Prompt (使用优化版本)
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       <div className="col-span-full space-y-10">
@@ -490,5 +687,250 @@ function TaskCardItem({ description, time }: TaskItem) {
         {formattedTime}
       </span>
     </li>
+  );
+}
+
+function HtmlAnimationSection() {
+  const [animPrompt, setAnimPrompt] = useState<string>("");
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [currentAnimation, setCurrentAnimation] = useState<{
+    id: string;
+    title: string;
+    description: string;
+    htmlContent: string;
+  } | null>(null);
+
+  const handleGenerateAnimation = async () => {
+    if (!animPrompt.trim()) return;
+    try {
+      setIsGenerating(true);
+      const animation = await generateHtmlAnimation({ prompt: animPrompt });
+      if (animation) {
+        setCurrentAnimation(animation);
+        toast({
+          title: "Animation Generated",
+          description: `Successfully generated "${animation.title}"`,
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Generation Failed",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="border-t border-border pt-8 mt-8 space-y-6">
+      <div className="flex items-center gap-2">
+        <Film className="h-5 w-5 text-primary" />
+        <h3 className="text-lg font-semibold text-foreground">
+          AI HTML Animation Generator (AI HTML 动画生成)
+        </h3>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Enter a prompt to generate a standalone HTML/CSS/JS animation with live iframe preview.
+      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <Input
+          type="text"
+          placeholder="Describe animation (e.g. 'bouncing colorful spheres')"
+          value={animPrompt}
+          onChange={(e) => setAnimPrompt(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              handleGenerateAnimation();
+            }
+          }}
+          className="flex-1"
+        />
+        <Button
+          type="button"
+          onClick={handleGenerateAnimation}
+          disabled={!animPrompt.trim() || isGenerating}
+          variant="default"
+          className="gap-1 text-nowrap"
+        >
+          {isGenerating ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Generating Animation...
+            </>
+          ) : (
+            <>
+              <Play className="h-4 w-4 fill-current" />
+              Generate HTML Animation
+            </>
+          )}
+        </Button>
+      </div>
+
+      {currentAnimation && (
+        <Card className="bg-background border-primary/40 mt-6 p-4 space-y-3">
+          <CardHeader className="p-0 pb-2">
+            <CardTitle className="text-primary text-base font-semibold">
+              {currentAnimation.title}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {currentAnimation.description}
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            <iframe
+              srcDoc={currentAnimation.htmlContent}
+              title={currentAnimation.title}
+              sandbox="allow-scripts"
+              className="w-full h-80 rounded-md border border-muted bg-white shadow-inner"
+            />
+            <VideoTaskControl animationId={currentAnimation.id} />
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function VideoTaskControl({ animationId }: { animationId: string }) {
+  const [isStarting, setIsStarting] = useState(false);
+  const [videoTask, setVideoTask] = useState<{
+    id: string;
+    status: string;
+    videoUrl?: string | null;
+    errorReason?: string | null;
+    retryCount: number;
+  } | null>(null);
+
+  const handleStartConversion = async () => {
+    try {
+      setIsStarting(true);
+      const task = await convertAnimationToVideo({ animationId });
+      setVideoTask(task);
+      toast({
+        title: "Video Export Started",
+        description: "Task submitted. Converting HTML animation to MP4...",
+      });
+    } catch (err) {
+      toast({
+        title: "Export Failed",
+        description: err instanceof Error ? err.message : "Failed to start video conversion",
+        variant: "destructive",
+      });
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const handleRetryConversion = async () => {
+    if (!videoTask) return;
+    try {
+      setIsStarting(true);
+      const task = await retryVideoConversion({ videoTaskId: videoTask.id });
+      setVideoTask(task);
+      toast({
+        title: "Retry Initiated",
+        description: `Retrying conversion (Attempt ${task.retryCount + 1}/3)...`,
+      });
+    } catch (err) {
+      toast({
+        title: "Retry Failed",
+        description: err instanceof Error ? err.message : "Failed to retry conversion",
+        variant: "destructive",
+      });
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!videoTask || (videoTask.status !== "PENDING" && videoTask.status !== "PROCESSING")) {
+      return;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const latest = await getVideoTaskStatus({ animationId });
+        if (latest) {
+          setVideoTask(latest);
+        }
+      } catch (err) {
+        console.error("Status poll error:", err);
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [videoTask?.status, animationId]);
+
+  return (
+    <div className="border-t border-border/60 pt-3 mt-3 flex flex-wrap items-center justify-between gap-3">
+      {!videoTask ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleStartConversion}
+          disabled={isStarting}
+          className="gap-1.5 text-xs"
+        >
+          {isStarting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Video className="h-3.5 w-3.5 text-primary" />
+          )}
+          Export to MP4 Video (导出 MP4 视频)
+        </Button>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 w-full justify-between">
+          <div className="flex items-center gap-2 text-xs font-medium">
+            <span className="text-muted-foreground">Video Export Status:</span>
+            {videoTask.status === "PENDING" && (
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" /> PENDING (排队中)
+              </span>
+            )}
+            {videoTask.status === "PROCESSING" && (
+              <span className="rounded bg-blue-100 px-2 py-0.5 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" /> PROCESSING (转换中...)
+              </span>
+            )}
+            {videoTask.status === "COMPLETED" && (
+              <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1">
+                <Check className="h-3 w-3" /> COMPLETED (已完成)
+              </span>
+            )}
+            {videoTask.status === "FAILED" && (
+              <span className="rounded bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
+                FAILED ({videoTask.errorReason || "转换失败"})
+              </span>
+            )}
+          </div>
+
+          {videoTask.status === "COMPLETED" && videoTask.videoUrl && (
+            <Button asChild variant="default" size="sm" className="gap-1 text-xs">
+              <a href={videoTask.videoUrl} download target="_blank" rel="noreferrer">
+                <Download className="h-3.5 w-3.5" />
+                Download MP4 (下载 MP4 视频)
+              </a>
+            </Button>
+          )}
+
+          {videoTask.status === "FAILED" && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleRetryConversion}
+              disabled={isStarting || videoTask.retryCount >= 3}
+              className="gap-1 text-xs"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isStarting && "animate-spin")} />
+              {videoTask.retryCount >= 3
+                ? "Retry Limit Reached (已达重试上限)"
+                : `Retry (${videoTask.retryCount}/3)`}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
