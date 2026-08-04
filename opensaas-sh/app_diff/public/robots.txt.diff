@@ -1,0 +1,5 @@
+--- template/app/public/robots.txt
++++ opensaas-sh/app/public/robots.txt
+@@ -5 +5 @@
+-Sitemap: https://your-saas-app.com/sitemap.xml
++Sitemap: https://opensaas.sh/sitemap.xml

@@ -1,6 +1,10 @@
 {
   "name": "opensaas",
   "type": "module",
+  "scripts": {
+    "seo:generate": "node scripts/seo-files.mjs",
+    "seo:check": "node scripts/seo-files.mjs --check"
+  },
   "workspaces": [
     ".wasp/out/*",
     ".wasp/out/sdk/wasp"

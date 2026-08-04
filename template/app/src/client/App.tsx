@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Outlet, useLocation } from "react-router";
 import { routes } from "wasp/client/router";
 import { Toaster } from "../client/components/ui/toaster";
+import { NoIndexHead } from "../seo/SeoHead";
 import "./Main.css";
 import { NavBar } from "./components/NavBar/NavBar";
 import {
@@ -50,6 +51,7 @@ export function App() {
 
   return (
     <>
+      {!isMarketingPage && <NoIndexHead />}
       <div className="bg-background text-foreground min-h-screen">
         {isAdminDashboard ? (
           <Outlet />

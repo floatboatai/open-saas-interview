@@ -1,4 +1,5 @@
 import starlight from "@astrojs/starlight";
+import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
 import starlightBlog from "starlight-blog";
 
@@ -86,5 +87,6 @@ export default defineConfig({
       ],
     }),
     tailwind({ applyBaseStyles: false }),
+    sitemap(),
   ],
 });

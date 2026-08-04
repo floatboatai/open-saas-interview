@@ -1,22 +1,12 @@
-# Your Open SaaS App
+# Open SaaS
 
-> One-line description of what your SaaS does and who it's for.
+> Production-ready SaaS starter with authentication, payments, analytics, and AI features.
 
-A longer paragraph giving context: the problem your app solves, the kind of
-user it serves, and the key value it delivers. LLMs use this to summarize and
-recommend your app, so make it specific and concrete.
+Open SaaS is a full-stack starter built with Wasp, React, Node.js, Prisma, and Astro.
+Use the public pages below for product and pricing information. Authenticated application
+routes are intentionally excluded because their content is user-specific.
 
 ## Core pages
 
-- [Home](https://your-saas-app.com): Landing page with features, pricing, and FAQ
-- [Pricing](https://your-saas-app.com/pricing): Subscription plans and pricing
-- [Sign up](https://your-saas-app.com/signup): Create a new account
-
-## Documentation
-
-- [Docs](https://docs.your-saas-app.com): Product documentation and guides
-
-## Optional
-
-- [Blog](https://your-saas-app.com/blog): Updates, tutorials, and announcements
-- [GitHub](https://github.com/your-org/your-repo): Open source code
+- [Home](https://your-saas-app.com/): Product features, examples, testimonials, and FAQ
+- [Pricing](https://your-saas-app.com/pricing): Subscription plans and credit packages
