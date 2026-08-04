@@ -3,6 +3,7 @@ import { app, page, route } from "@wasp.sh/spec";
 import { App } from "./src/client/App" with { type: "ref" };
 import { NotFoundPage } from "./src/client/components/NotFoundPage" with { type: "ref" };
 import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
+import { seedCmsAdmins } from "./src/cms/service/seedCmsAdmin" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
@@ -10,6 +11,7 @@ import { adminSpec } from "./src/admin/admin.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
 import { head } from "./src/client/head.wasp";
+import { cmsSpec } from "./src/cms/cms.wasp";
 import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
 import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
 import { paymentSpec } from "./src/payment/payment.wasp";
@@ -27,6 +29,9 @@ export default app({
     seeds: [
       // Populates the database with a bunch of fake users to work with during development.
       seedMockUsers,
+      // Promotes existing SaaS admins (ADMIN_EMAILS) to CMS admins too —
+      // see src/cms/service/seedCmsAdmin.ts for why this bootstrap exists.
+      seedCmsAdmins,
     ],
   },
   client: {
@@ -48,5 +53,6 @@ export default app({
     fileUploadSpec,
     analyticsSpec,
     adminSpec,
+    cmsSpec,
   ],
 });
