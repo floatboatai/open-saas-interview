@@ -1,19 +1,34 @@
 import { type Task } from "wasp/entities";
 
 import {
+  convertAnimationToVideo,
   createTask,
   deleteTask,
   generateGptResponse,
   generateHtmlAnimation,
   getAllTasksByUser,
+  getVideoTaskStatus,
   optimizePrompt,
+  retryVideoConversion,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Check, Film, Loader2, Play, Sparkles, Trash2, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Download,
+  Film,
+  Loader2,
+  Play,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -737,8 +752,151 @@ function HtmlAnimationSection() {
               sandbox="allow-scripts"
               className="w-full h-80 rounded-md border border-muted bg-white shadow-inner"
             />
+            <VideoTaskControl animationId={currentAnimation.id} />
           </CardContent>
         </Card>
+      )}
+    </div>
+  );
+}
+
+function VideoTaskControl({ animationId }: { animationId: string }) {
+  const [isStarting, setIsStarting] = useState(false);
+  const [videoTask, setVideoTask] = useState<{
+    id: string;
+    status: string;
+    videoUrl?: string | null;
+    errorReason?: string | null;
+    retryCount: number;
+  } | null>(null);
+
+  const handleStartConversion = async () => {
+    try {
+      setIsStarting(true);
+      const task = await convertAnimationToVideo({ animationId });
+      setVideoTask(task);
+      toast({
+        title: "Video Export Started",
+        description: "Task submitted. Converting HTML animation to MP4...",
+      });
+    } catch (err) {
+      toast({
+        title: "Export Failed",
+        description: err instanceof Error ? err.message : "Failed to start video conversion",
+        variant: "destructive",
+      });
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const handleRetryConversion = async () => {
+    if (!videoTask) return;
+    try {
+      setIsStarting(true);
+      const task = await retryVideoConversion({ videoTaskId: videoTask.id });
+      setVideoTask(task);
+      toast({
+        title: "Retry Initiated",
+        description: `Retrying conversion (Attempt ${task.retryCount + 1}/3)...`,
+      });
+    } catch (err) {
+      toast({
+        title: "Retry Failed",
+        description: err instanceof Error ? err.message : "Failed to retry conversion",
+        variant: "destructive",
+      });
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!videoTask || (videoTask.status !== "PENDING" && videoTask.status !== "PROCESSING")) {
+      return;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const latest = await getVideoTaskStatus({ animationId });
+        if (latest) {
+          setVideoTask(latest);
+        }
+      } catch (err) {
+        console.error("Status poll error:", err);
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [videoTask?.status, animationId]);
+
+  return (
+    <div className="border-t border-border/60 pt-3 mt-3 flex flex-wrap items-center justify-between gap-3">
+      {!videoTask ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleStartConversion}
+          disabled={isStarting}
+          className="gap-1.5 text-xs"
+        >
+          {isStarting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Video className="h-3.5 w-3.5 text-primary" />
+          )}
+          Export to MP4 Video (导出 MP4 视频)
+        </Button>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 w-full justify-between">
+          <div className="flex items-center gap-2 text-xs font-medium">
+            <span className="text-muted-foreground">Video Export Status:</span>
+            {videoTask.status === "PENDING" && (
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" /> PENDING (排队中)
+              </span>
+            )}
+            {videoTask.status === "PROCESSING" && (
+              <span className="rounded bg-blue-100 px-2 py-0.5 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" /> PROCESSING (转换中...)
+              </span>
+            )}
+            {videoTask.status === "COMPLETED" && (
+              <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1">
+                <Check className="h-3 w-3" /> COMPLETED (已完成)
+              </span>
+            )}
+            {videoTask.status === "FAILED" && (
+              <span className="rounded bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
+                FAILED ({videoTask.errorReason || "转换失败"})
+              </span>
+            )}
+          </div>
+
+          {videoTask.status === "COMPLETED" && videoTask.videoUrl && (
+            <Button asChild variant="default" size="sm" className="gap-1 text-xs">
+              <a href={videoTask.videoUrl} download target="_blank" rel="noreferrer">
+                <Download className="h-3.5 w-3.5" />
+                Download MP4 (下载 MP4 视频)
+              </a>
+            </Button>
+          )}
+
+          {videoTask.status === "FAILED" && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleRetryConversion}
+              disabled={isStarting || videoTask.retryCount >= 3}
+              className="gap-1 text-xs"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isStarting && "animate-spin")} />
+              {videoTask.retryCount >= 3
+                ? "Retry Limit Reached (已达重试上限)"
+                : `Retry (${videoTask.retryCount}/3)`}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -1,23 +1,161 @@
 import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
-import type { Animation, GptResponse, Task, User } from "wasp/entities";
+import type { Animation, GptResponse, Task, User, VideoTask } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
 import type {
+  ConvertAnimationToVideo,
   CreateTask,
   DeleteTask,
   GenerateGptResponse,
   GenerateHtmlAnimation,
   GetAllTasksByUser,
   GetGptResponses,
+  GetVideoTaskStatus,
   OptimizePrompt,
+  RetryVideoConversion,
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
+import { executeVideoConversion } from "./videoProcessor";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+
+//#region Video Task Operations
+const convertAnimationToVideoInputSchema = z.object({
+  animationId: z.string().nonempty(),
+});
+
+type ConvertAnimationToVideoInput = z.infer<typeof convertAnimationToVideoInputSchema>;
+
+export const convertAnimationToVideo: ConvertAnimationToVideo<
+  ConvertAnimationToVideoInput,
+  VideoTask
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  const { animationId } = ensureArgsSchemaOrThrowHttpError(
+    convertAnimationToVideoInputSchema,
+    rawArgs,
+  );
+
+  const animation = await context.entities.Animation.findFirst({
+    where: {
+      id: animationId,
+      user: { id: context.user.id },
+    },
+  });
+
+  if (!animation) {
+    throw new HttpError(444, "Animation not found");
+  }
+
+  const videoTask = await context.entities.VideoTask.create({
+    data: {
+      animation: { connect: { id: animationId } },
+      status: "PENDING",
+      retryCount: 0,
+    },
+  });
+
+  // Trigger background asynchronous processing
+  setTimeout(() => {
+    executeVideoConversion(videoTask.id).catch((err) => {
+      console.error("Async video task execution error:", err);
+    });
+  }, 100);
+
+  return videoTask;
+};
+
+const retryVideoConversionInputSchema = z.object({
+  videoTaskId: z.string().nonempty(),
+});
+
+type RetryVideoConversionInput = z.infer<typeof retryVideoConversionInputSchema>;
+
+export const retryVideoConversion: RetryVideoConversion<
+  RetryVideoConversionInput,
+  VideoTask
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  const { videoTaskId } = ensureArgsSchemaOrThrowHttpError(
+    retryVideoConversionInputSchema,
+    rawArgs,
+  );
+
+  const existingTask = await context.entities.VideoTask.findFirst({
+    where: {
+      id: videoTaskId,
+      animation: { user: { id: context.user.id } },
+    },
+  });
+
+  if (!existingTask) {
+    throw new HttpError(444, "Video task not found");
+  }
+
+  if (existingTask.retryCount >= 3) {
+    throw new HttpError(
+      400,
+      "Maximum retry limit of 3 attempts reached for this video conversion task",
+    );
+  }
+
+  const updatedTask = await context.entities.VideoTask.update({
+    where: { id: videoTaskId },
+    data: {
+      status: "PENDING",
+      errorReason: null,
+      retryCount: { increment: 1 },
+    },
+  });
+
+  // Re-trigger background asynchronous processing
+  setTimeout(() => {
+    executeVideoConversion(updatedTask.id).catch((err) => {
+      console.error("Async retry video task execution error:", err);
+    });
+  }, 100);
+
+  return updatedTask;
+};
+
+const getVideoTaskStatusInputSchema = z.object({
+  animationId: z.string().nonempty(),
+});
+
+type GetVideoTaskStatusInput = z.infer<typeof getVideoTaskStatusInputSchema>;
+
+export const getVideoTaskStatus: GetVideoTaskStatus<
+  GetVideoTaskStatusInput,
+  VideoTask | null
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  const { animationId } = ensureArgsSchemaOrThrowHttpError(
+    getVideoTaskStatusInputSchema,
+    rawArgs,
+  );
+
+  return context.entities.VideoTask.findFirst({
+    where: {
+      animationId,
+      animation: { user: { id: context.user.id } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+};
+//#endregion
 
 export const htmlAnimationSchema = z.object({
   title: z.string(),
