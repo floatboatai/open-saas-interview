@@ -7,6 +7,7 @@ import {
   generateGptResponse,
   generateHtmlAnimation,
   getAllTasksByUser,
+  getUserCredits,
   getVideoTaskStatus,
   optimizePrompt,
   retryVideoConversion,
@@ -27,6 +28,7 @@ import {
   Trash2,
   Video,
   X,
+  Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
@@ -54,6 +56,7 @@ export function DemoAppPage() {
   return (
     <div className="py-10 lg:mt-10">
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
+        <CreditBalancePanel />
         <div className="mx-auto max-w-4xl text-center">
           <h2 className="text-foreground mt-2 text-4xl font-bold tracking-tight sm:text-5xl">
             <span className="text-primary">AI</span> Day Scheduler
@@ -72,6 +75,36 @@ export function DemoAppPage() {
           </CardContent>
         </Card>
         {/* end AI-powered Todo List */}
+      </div>
+    </div>
+  );
+}
+
+function CreditBalancePanel() {
+  const { data: userCredits, isLoading } = useQuery(getUserCredits);
+
+  return (
+    <div className="mx-auto mb-6 max-w-4xl rounded-lg border border-primary/20 bg-primary/5 p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+      <div className="flex items-center gap-2">
+        <div className="rounded-full bg-primary/10 p-2 text-primary">
+          <Zap className="h-5 w-5 fill-current" />
+        </div>
+        <div>
+          <h4 className="text-sm font-semibold text-foreground">
+            AI Credits & Rate Limit (AI 剩余额度)
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            Cost Rules: Prompt Optimize (1⚡), Schedule Gen (2⚡), Animation Gen (3⚡), Video Export (5⚡)
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 bg-background px-3 py-1.5 rounded-md border text-sm font-bold text-primary">
+        <span>Balance:</span>
+        {isLoading ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <span className="text-base font-extrabold">{userCredits?.balance ?? 100} ⚡</span>
+        )}
       </div>
     </div>
   );

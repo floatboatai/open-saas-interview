@@ -10,6 +10,7 @@ import type {
   GenerateHtmlAnimation,
   GetAllTasksByUser,
   GetGptResponses,
+  GetUserCredits,
   GetVideoTaskStatus,
   OptimizePrompt,
   RetryVideoConversion,
@@ -18,14 +19,27 @@ import type {
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
+import { executeControlledAiAction, getUserCreditBalance } from "./aiControl";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 import { executeVideoConversion } from "./videoProcessor";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
+export const getUserCredits: GetUserCredits<
+  void,
+  { balance: number }
+> = async (_rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+  const balance = await getUserCreditBalance(context.user.id);
+  return { balance };
+};
+
 //#region Video Task Operations
 const convertAnimationToVideoInputSchema = z.object({
   animationId: z.string().nonempty(),
+  requestId: z.string().optional(),
 });
 
 type ConvertAnimationToVideoInput = z.infer<typeof convertAnimationToVideoInputSchema>;
@@ -38,38 +52,52 @@ export const convertAnimationToVideo: ConvertAnimationToVideo<
     throw new HttpError(401);
   }
 
-  const { animationId } = ensureArgsSchemaOrThrowHttpError(
+  const userId = context.user.id;
+
+  const { animationId, requestId } = ensureArgsSchemaOrThrowHttpError(
     convertAnimationToVideoInputSchema,
     rawArgs,
   );
 
-  const animation = await context.entities.Animation.findFirst({
-    where: {
-      id: animationId,
-      user: { id: context.user.id },
+  const effectiveRequestId =
+    requestId || `vid-${userId}-${animationId}-${Date.now()}`;
+
+  return executeControlledAiAction({
+    userId,
+    requestId: effectiveRequestId,
+    actionType: "VIDEO_CONVERT",
+    inputSummary: `Video export for animation ${animationId}`,
+    cost: 5,
+    actionFn: async () => {
+      const animation = await context.entities.Animation.findFirst({
+        where: {
+          id: animationId,
+          user: { id: userId },
+        },
+      });
+
+      if (!animation) {
+        throw new HttpError(444, "Animation not found");
+      }
+
+      const videoTask = await context.entities.VideoTask.create({
+        data: {
+          animation: { connect: { id: animationId } },
+          status: "PENDING",
+          retryCount: 0,
+        },
+      });
+
+      // Trigger background asynchronous processing
+      setTimeout(() => {
+        executeVideoConversion(videoTask.id).catch((err) => {
+          console.error("Async video task execution error:", err);
+        });
+      }, 100);
+
+      return videoTask;
     },
   });
-
-  if (!animation) {
-    throw new HttpError(444, "Animation not found");
-  }
-
-  const videoTask = await context.entities.VideoTask.create({
-    data: {
-      animation: { connect: { id: animationId } },
-      status: "PENDING",
-      retryCount: 0,
-    },
-  });
-
-  // Trigger background asynchronous processing
-  setTimeout(() => {
-    executeVideoConversion(videoTask.id).catch((err) => {
-      console.error("Async video task execution error:", err);
-    });
-  }, 100);
-
-  return videoTask;
 };
 
 const retryVideoConversionInputSchema = z.object({
@@ -167,6 +195,7 @@ export type HtmlAnimationResult = z.infer<typeof htmlAnimationSchema>;
 
 const generateHtmlAnimationInputSchema = z.object({
   prompt: z.string().nonempty(),
+  requestId: z.string().optional(),
 });
 
 type GenerateHtmlAnimationInput = z.infer<typeof generateHtmlAnimationInputSchema>;
@@ -182,31 +211,43 @@ export const generateHtmlAnimation: GenerateHtmlAnimation<
     );
   }
 
-  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+  const userId = context.user.id;
+
+  const { prompt, requestId } = ensureArgsSchemaOrThrowHttpError(
     generateHtmlAnimationInputSchema,
     rawArgs,
   );
 
-  console.log("Calling OpenAI API to generate HTML animation");
-  const aiResult = await generateHtmlAnimationWithGpt(prompt);
-  if (aiResult === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
+  const effectiveRequestId =
+    requestId || `anim-${userId}-${Date.now()}`;
 
-  const animation = await context.entities.Animation.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      prompt,
-      title: aiResult.title,
-      htmlContent: aiResult.htmlContent,
-      description: aiResult.description,
+  return executeControlledAiAction({
+    userId,
+    requestId: effectiveRequestId,
+    actionType: "HTML_ANIMATION",
+    inputSummary: prompt.slice(0, 100),
+    cost: 3,
+    actionFn: async () => {
+      console.log("Calling OpenAI API to generate HTML animation");
+      const aiResult = await generateHtmlAnimationWithGpt(prompt);
+      if (aiResult === null) {
+        throw new HttpError(
+          500,
+          "Encountered a problem in communication with OpenAI",
+        );
+      }
+
+      return context.entities.Animation.create({
+        data: {
+          user: { connect: { id: userId } },
+          prompt,
+          title: aiResult.title,
+          htmlContent: aiResult.htmlContent,
+          description: aiResult.description,
+        },
+      });
     },
   });
-
-  return animation;
 };
 
 export const optimizedPromptSchema = z.object({
@@ -221,6 +262,7 @@ export type OptimizedPromptResult = z.infer<typeof optimizedPromptSchema>;
 
 const optimizePromptInputSchema = z.object({
   prompt: z.string().nonempty(),
+  requestId: z.string().optional(),
 });
 
 type OptimizePromptInput = z.infer<typeof optimizePromptInputSchema>;
@@ -236,26 +278,40 @@ export const optimizePrompt: OptimizePrompt<
     );
   }
 
-  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+  const userId = context.user.id;
+
+  const { prompt, requestId } = ensureArgsSchemaOrThrowHttpError(
     optimizePromptInputSchema,
     rawArgs,
   );
 
-  console.log("Calling OpenAI API to optimize prompt");
-  const result = await optimizePromptWithGpt(prompt);
-  if (result === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
+  const effectiveRequestId =
+    requestId || `opt-${userId}-${Date.now()}`;
 
-  return result;
+  return executeControlledAiAction({
+    userId,
+    requestId: effectiveRequestId,
+    actionType: "PROMPT_OPTIMIZE",
+    inputSummary: prompt.slice(0, 100),
+    cost: 1,
+    actionFn: async () => {
+      console.log("Calling OpenAI API to optimize prompt");
+      const result = await optimizePromptWithGpt(prompt);
+      if (result === null) {
+        throw new HttpError(
+          500,
+          "Encountered a problem in communication with OpenAI",
+        );
+      }
+      return result;
+    },
+  });
 };
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
   hours: z.number(),
+  requestId: z.string().optional(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -271,67 +327,50 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
+  const userId = context.user.id;
+
+  const { hours, requestId } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
-  const tasks = await context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
-  });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
+  const effectiveRequestId =
+    requestId || `sched-${userId}-${Date.now()}`;
 
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
-
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
+  return executeControlledAiAction({
+    userId,
+    requestId: effectiveRequestId,
+    actionType: "SCHEDULE_GENERATE",
+    inputSummary: `Schedule for ${hours} hours`,
+    cost: 2,
+    actionFn: async () => {
+      const tasks = await context.entities.Task.findMany({
+        where: {
+          user: {
+            id: userId,
           },
         },
       });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
 
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
+      console.log("Calling open AI api");
+      const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
+      if (generatedSchedule === null) {
+        throw new HttpError(
+          500,
+          "Encountered a problem in communication with OpenAI",
+        );
+      }
 
-  return generatedSchedule;
+      await context.entities.GptResponse.create({
+        data: {
+          user: { connect: { id: userId } },
+          content: JSON.stringify(generatedSchedule),
+        },
+      });
+
+      return generatedSchedule;
+    },
+  });
 };
 
 function isUserSubscribed(user: User) {

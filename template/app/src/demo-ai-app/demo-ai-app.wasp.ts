@@ -9,6 +9,7 @@ import {
   generateHtmlAnimation,
   getAllTasksByUser,
   getGptResponses,
+  getUserCredits,
   getVideoTaskStatus,
   optimizePrompt,
   retryVideoConversion,
@@ -19,11 +20,12 @@ export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
-  action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
-  action(generateHtmlAnimation, { entities: ["User", "Animation"] }),
-  action(optimizePrompt, { entities: ["User"] }),
+  query(getUserCredits, { entities: ["User", "CreditAccount"] }),
+  action(generateGptResponse, { entities: ["User", "Task", "GptResponse", "CreditAccount", "AiUsageLog"] }),
+  action(generateHtmlAnimation, { entities: ["User", "Animation", "CreditAccount", "AiUsageLog"] }),
+  action(optimizePrompt, { entities: ["User", "CreditAccount", "AiUsageLog"] }),
 
-  action(convertAnimationToVideo, { entities: ["User", "Animation", "VideoTask"] }),
+  action(convertAnimationToVideo, { entities: ["User", "Animation", "VideoTask", "CreditAccount", "AiUsageLog"] }),
   action(retryVideoConversion, { entities: ["User", "VideoTask"] }),
   query(getVideoTaskStatus, { entities: ["User", "VideoTask"] }),
 
