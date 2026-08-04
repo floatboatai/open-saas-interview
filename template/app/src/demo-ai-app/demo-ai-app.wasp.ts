@@ -5,6 +5,7 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
+  generateHtmlAnimation,
   getAllTasksByUser,
   getGptResponses,
   optimizePrompt,
@@ -16,6 +17,7 @@ export const demoAiAppSpec: Spec = [
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
   action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
+  action(generateHtmlAnimation, { entities: ["User", "Animation"] }),
   action(optimizePrompt, { entities: ["User"] }),
 
   query(getAllTasksByUser, { entities: ["Task"] }),

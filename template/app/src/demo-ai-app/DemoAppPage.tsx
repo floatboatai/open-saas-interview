@@ -4,6 +4,7 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
+  generateHtmlAnimation,
   getAllTasksByUser,
   optimizePrompt,
   updateTask,
@@ -11,7 +12,7 @@ import {
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Check, Loader2, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowRight, Check, Film, Loader2, Play, Sparkles, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -52,6 +53,7 @@ export function DemoAppPage() {
         <Card className="bg-muted/10 my-8">
           <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
             <NewTaskForm handleCreateTask={createTask} />
+            <HtmlAnimationSection />
           </CardContent>
         </Card>
         {/* end AI-powered Todo List */}
@@ -637,5 +639,107 @@ function TaskCardItem({ description, time }: TaskItem) {
         {formattedTime}
       </span>
     </li>
+  );
+}
+
+function HtmlAnimationSection() {
+  const [animPrompt, setAnimPrompt] = useState<string>("");
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [currentAnimation, setCurrentAnimation] = useState<{
+    id: string;
+    title: string;
+    description: string;
+    htmlContent: string;
+  } | null>(null);
+
+  const handleGenerateAnimation = async () => {
+    if (!animPrompt.trim()) return;
+    try {
+      setIsGenerating(true);
+      const animation = await generateHtmlAnimation({ prompt: animPrompt });
+      if (animation) {
+        setCurrentAnimation(animation);
+        toast({
+          title: "Animation Generated",
+          description: `Successfully generated "${animation.title}"`,
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Generation Failed",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="border-t border-border pt-8 mt-8 space-y-6">
+      <div className="flex items-center gap-2">
+        <Film className="h-5 w-5 text-primary" />
+        <h3 className="text-lg font-semibold text-foreground">
+          AI HTML Animation Generator (AI HTML 动画生成)
+        </h3>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Enter a prompt to generate a standalone HTML/CSS/JS animation with live iframe preview.
+      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <Input
+          type="text"
+          placeholder="Describe animation (e.g. 'bouncing colorful spheres')"
+          value={animPrompt}
+          onChange={(e) => setAnimPrompt(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              handleGenerateAnimation();
+            }
+          }}
+          className="flex-1"
+        />
+        <Button
+          type="button"
+          onClick={handleGenerateAnimation}
+          disabled={!animPrompt.trim() || isGenerating}
+          variant="default"
+          className="gap-1 text-nowrap"
+        >
+          {isGenerating ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Generating Animation...
+            </>
+          ) : (
+            <>
+              <Play className="h-4 w-4 fill-current" />
+              Generate HTML Animation
+            </>
+          )}
+        </Button>
+      </div>
+
+      {currentAnimation && (
+        <Card className="bg-background border-primary/40 mt-6 p-4 space-y-3">
+          <CardHeader className="p-0 pb-2">
+            <CardTitle className="text-primary text-base font-semibold">
+              {currentAnimation.title}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {currentAnimation.description}
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            <iframe
+              srcDoc={currentAnimation.htmlContent}
+              title={currentAnimation.title}
+              sandbox="allow-scripts"
+              className="w-full h-80 rounded-md border border-muted bg-white shadow-inner"
+            />
+          </CardContent>
+        </Card>
+      )}
+    </div>
   );
 }

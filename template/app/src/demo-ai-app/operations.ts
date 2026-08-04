@@ -1,11 +1,12 @@
 import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
+import type { Animation, GptResponse, Task, User } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
   GenerateGptResponse,
+  GenerateHtmlAnimation,
   GetAllTasksByUser,
   GetGptResponses,
   OptimizePrompt,
@@ -17,6 +18,58 @@ import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+
+export const htmlAnimationSchema = z.object({
+  title: z.string(),
+  htmlContent: z.string(),
+  description: z.string(),
+});
+
+export type HtmlAnimationResult = z.infer<typeof htmlAnimationSchema>;
+
+const generateHtmlAnimationInputSchema = z.object({
+  prompt: z.string().nonempty(),
+});
+
+type GenerateHtmlAnimationInput = z.infer<typeof generateHtmlAnimationInputSchema>;
+
+export const generateHtmlAnimation: GenerateHtmlAnimation<
+  GenerateHtmlAnimationInput,
+  Animation
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(
+      401,
+      "Only authenticated users are allowed to perform this operation",
+    );
+  }
+
+  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+    generateHtmlAnimationInputSchema,
+    rawArgs,
+  );
+
+  console.log("Calling OpenAI API to generate HTML animation");
+  const aiResult = await generateHtmlAnimationWithGpt(prompt);
+  if (aiResult === null) {
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  const animation = await context.entities.Animation.create({
+    data: {
+      user: { connect: { id: context.user.id } },
+      prompt,
+      title: aiResult.title,
+      htmlContent: aiResult.htmlContent,
+      description: aiResult.description,
+    },
+  });
+
+  return animation;
+};
 
 export const optimizedPromptSchema = z.object({
   originalPrompt: z.string(),
@@ -378,5 +431,49 @@ async function optimizePromptWithGpt(
 
   return gptResponse !== undefined
     ? optimizedPromptSchema.parse(JSON.parse(gptResponse))
+    : null;
+}
+
+async function generateHtmlAnimationWithGpt(
+  prompt: string,
+): Promise<HtmlAnimationResult | null> {
+  const completion = await openAi.chat.completions.create({
+    model: "gpt-3.5-turbo",
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are an expert web animator and frontend developer. Given a user prompt, create a beautiful, self-contained, interactive or continuous HTML/CSS/JS animation. Return a title, description, and htmlContent. The htmlContent MUST be complete HTML with inline CSS and JS inside <style> and <script> tags.",
+      },
+      {
+        role: "user",
+        content: `Create a standalone HTML animation based on this prompt: "${prompt}"`,
+      },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "parseHtmlAnimation",
+          description: "Parses the generated HTML animation title, htmlContent, and description",
+          parameters: z.toJSONSchema(htmlAnimationSchema),
+        },
+      },
+    ],
+    tool_choice: {
+      type: "function",
+      function: {
+        name: "parseHtmlAnimation",
+      },
+    },
+    temperature: 0.7,
+  });
+
+  const gptResponse = completion.choices[0].message.tool_calls?.find(
+    (call) => call.type === "function",
+  )?.function.arguments;
+
+  return gptResponse !== undefined
+    ? htmlAnimationSchema.parse(JSON.parse(gptResponse))
     : null;
 }
