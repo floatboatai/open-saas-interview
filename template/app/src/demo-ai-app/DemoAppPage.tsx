@@ -5,12 +5,13 @@ import {
   deleteTask,
   generateGptResponse,
   getAllTasksByUser,
+  optimizePrompt,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import { ArrowRight, Check, Loader2, Sparkles, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -25,6 +26,7 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import type { OptimizedPromptResult } from "./operations";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
@@ -129,14 +131,49 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
+  const [optimizedResult, setOptimizedResult] = useState<OptimizedPromptResult | null>(null);
+  const [showOptimizationModal, setShowOptimizationModal] = useState<boolean>(false);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+
+  const handleOptimizePrompt = async () => {
+    if (!description.trim()) return;
+    try {
+      setIsOptimizing(true);
+      const result = await optimizePrompt({ prompt: description });
+      if (result) {
+        setOptimizedResult(result);
+        setShowOptimizationModal(true);
+      }
+    } catch (err) {
+      toast({
+        title: "Prompt Optimization Failed",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsOptimizing(false);
+    }
+  };
+
+  const handleApplyOptimizedPrompt = () => {
+    if (optimizedResult) {
+      setDescription(optimizedResult.optimizedPrompt);
+      setShowOptimizationModal(false);
+      toast({
+        title: "Prompt Updated",
+        description: "Optimized prompt has been applied to input box.",
+      });
+    }
+  };
 
   const handleSubmit = async () => {
     try {
       await handleCreateTask({ description });
       setDescription("");
+      setShowOptimizationModal(false);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Something went wrong";
@@ -196,7 +233,7 @@ function NewTaskForm({
             type="text"
             id="description"
             className="flex-1"
-            placeholder="Enter task description"
+            placeholder="Enter task description or prompt"
             value={description}
             onChange={(e) => setDescription(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -207,6 +244,26 @@ function NewTaskForm({
           />
           <Button
             type="button"
+            onClick={handleOptimizePrompt}
+            disabled={!description || isOptimizing}
+            variant="outline"
+            size="default"
+            className="gap-1 border-primary/40 text-primary hover:bg-primary/10"
+          >
+            {isOptimizing ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Optimizing...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" />
+                Optimize Prompt
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
             onClick={handleSubmit}
             disabled={!description}
             variant="default"
@@ -215,6 +272,96 @@ function NewTaskForm({
             Add Task
           </Button>
         </div>
+
+        {showOptimizationModal && optimizedResult && (
+          <Card className="border-primary/30 bg-primary/5 mt-4 p-5">
+            <CardHeader className="p-0 pb-3">
+              <CardTitle className="text-primary flex items-center justify-between text-base font-semibold">
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5" />
+                  Prompt Optimization Comparison (Prompt 优化前后对比)
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  onClick={() => setShowOptimizationModal(false)}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 p-0">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {/* Original Prompt */}
+                <div className="bg-background rounded-lg border p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      Original Prompt (原始)
+                    </span>
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                      Score: {optimizedResult.originalScore}/100
+                    </span>
+                  </div>
+                  <p className="text-sm text-foreground whitespace-pre-wrap">
+                    {optimizedResult.originalPrompt}
+                  </p>
+                </div>
+
+                {/* Optimized Prompt */}
+                <div className="bg-background rounded-lg border-2 border-primary/50 p-3 shadow-sm">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-primary uppercase tracking-wider">
+                      Optimized Prompt (优化后)
+                    </span>
+                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                      Score: {optimizedResult.optimizedScore}/100
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-foreground whitespace-pre-wrap">
+                    {optimizedResult.optimizedPrompt}
+                  </p>
+                </div>
+              </div>
+
+              {/* Improvements */}
+              {optimizedResult.improvements.length > 0 && (
+                <div className="rounded-md bg-muted/40 p-3 text-xs">
+                  <span className="font-semibold text-foreground">
+                    Improvements Made (优化改进点):
+                  </span>
+                  <ul className="mt-1 list-disc pl-4 space-y-1 text-muted-foreground">
+                    {optimizedResult.improvements.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowOptimizationModal(false)}
+                >
+                  Keep Original (保留原始)
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={handleApplyOptimizedPrompt}
+                  className="gap-1"
+                >
+                  <Check className="h-4 w-4" />
+                  Use Optimized Prompt (使用优化版本)
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       <div className="col-span-full space-y-10">

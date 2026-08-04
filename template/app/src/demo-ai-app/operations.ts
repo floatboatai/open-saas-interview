@@ -8,6 +8,7 @@ import type {
   GenerateGptResponse,
   GetAllTasksByUser,
   GetGptResponses,
+  OptimizePrompt,
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
@@ -16,6 +17,50 @@ import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+
+export const optimizedPromptSchema = z.object({
+  originalPrompt: z.string(),
+  originalScore: z.number(),
+  optimizedPrompt: z.string(),
+  optimizedScore: z.number(),
+  improvements: z.array(z.string()),
+});
+
+export type OptimizedPromptResult = z.infer<typeof optimizedPromptSchema>;
+
+const optimizePromptInputSchema = z.object({
+  prompt: z.string().nonempty(),
+});
+
+type OptimizePromptInput = z.infer<typeof optimizePromptInputSchema>;
+
+export const optimizePrompt: OptimizePrompt<
+  OptimizePromptInput,
+  OptimizedPromptResult
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(
+      401,
+      "Only authenticated users are allowed to perform this operation",
+    );
+  }
+
+  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+    optimizePromptInputSchema,
+    rawArgs,
+  );
+
+  console.log("Calling OpenAI API to optimize prompt");
+  const result = await optimizePromptWithGpt(prompt);
+  if (result === null) {
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  return result;
+};
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
@@ -289,5 +334,49 @@ async function generateScheduleWithGpt(
 
   return gptResponse !== undefined
     ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
+    : null;
+}
+
+async function optimizePromptWithGpt(
+  prompt: string,
+): Promise<OptimizedPromptResult | null> {
+  const completion = await openAi.chat.completions.create({
+    model: "gpt-3.5-turbo",
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are an expert prompt engineer. Your job is to evaluate a user's prompt or task description, give it an initial score (0-100), rewrite it to be clearer, more specific, detailed, and actionable, give the rewritten prompt a score (0-100), and list key improvements made.",
+      },
+      {
+        role: "user",
+        content: `Please evaluate and optimize this prompt/task description: "${prompt}"`,
+      },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "parseOptimizedPrompt",
+          description: "Parses the optimized prompt details and evaluation scores",
+          parameters: z.toJSONSchema(optimizedPromptSchema),
+        },
+      },
+    ],
+    tool_choice: {
+      type: "function",
+      function: {
+        name: "parseOptimizedPrompt",
+      },
+    },
+    temperature: 0.7,
+  });
+
+  const gptResponse = completion.choices[0].message.tool_calls?.find(
+    (call) => call.type === "function",
+  )?.function.arguments;
+
+  return gptResponse !== undefined
+    ? optimizedPromptSchema.parse(JSON.parse(gptResponse))
     : null;
 }
