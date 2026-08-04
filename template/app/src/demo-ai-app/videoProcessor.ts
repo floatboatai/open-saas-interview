@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
+// @ts-ignore
 import ffmpegPath from "ffmpeg-static";
+// @ts-ignore
 import ffmpeg from "fluent-ffmpeg";
 import puppeteer from "puppeteer";
 import { prisma } from "wasp/server";
@@ -34,12 +36,16 @@ export async function executeVideoConversion(videoTaskId: string): Promise<void>
   const { animation } = videoTask;
   const tempFramesDir = path.join(process.cwd(), "public", "temp-frames", videoTaskId);
   const publicVideosDir = path.join(process.cwd(), "public", "videos");
+  const appPublicVideosDir = path.resolve(process.cwd(), "../../../public/videos");
 
   if (!fs.existsSync(tempFramesDir)) {
     fs.mkdirSync(tempFramesDir, { recursive: true });
   }
   if (!fs.existsSync(publicVideosDir)) {
     fs.mkdirSync(publicVideosDir, { recursive: true });
+  }
+  if (!fs.existsSync(appPublicVideosDir)) {
+    fs.mkdirSync(appPublicVideosDir, { recursive: true });
   }
 
   const outputMp4Name = `animation-${videoTask.id}.mp4`;
@@ -89,12 +95,19 @@ export async function executeVideoConversion(videoTaskId: string): Promise<void>
           console.log(`FFmpeg encoding completed for ${outputMp4Path}`);
           resolve();
         })
-        .on("error", (err) => {
+        .on("error", (err: any) => {
           console.error("FFmpeg encoding error:", err);
           reject(err);
         })
         .run();
     });
+
+    // Copy generated MP4 to app frontend public directory for Vite static serving
+    try {
+      fs.copyFileSync(outputMp4Path, path.join(appPublicVideosDir, outputMp4Name));
+    } catch (e) {
+      console.warn("Could not copy mp4 to frontend public directory:", e);
+    }
 
     // Clean up temporary PNG frames
     fs.rmSync(tempFramesDir, { recursive: true, force: true });
