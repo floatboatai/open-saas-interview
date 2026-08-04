@@ -1,6 +1,7 @@
 ---
 title: How I Built & Grew CoverLetterGPT to 5,000 Users and $200 MRR
 date: 2023-11-21
+description: A practical account of building, launching, and growing an open-source SaaS product to its first recurring revenue.
 tags: ["indiehacker", "saas", "sideproject"] 
 subtitle: A guide to building a profitable, open-source side-project
 hideBannerImage: false # Banner images stored in public/banner-images/ are automatically used as cover images and social media preview images (og:image) for each blog post.

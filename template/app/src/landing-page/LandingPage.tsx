@@ -5,6 +5,8 @@ import { Footer } from "./components/Footer";
 import { Hero } from "./components/Hero";
 import { SchemaMarkup } from "./components/SchemaMarkup";
 import { Testimonials } from "./components/Testimonials";
+import { SeoHead } from "../seo/SeoHead";
+import { siteMetadata } from "../seo/site";
 import {
   examples,
   faqs,
@@ -17,6 +19,11 @@ import { AIReady } from "./ExampleHighlightedFeature";
 export function LandingPage() {
   return (
     <div className="bg-background text-foreground">
+      <SeoHead
+        title={`${siteMetadata.name} — Launch your SaaS faster`}
+        description={siteMetadata.description}
+        path="/"
+      />
       <SchemaMarkup />
       <main className="isolate">
         <Hero />

@@ -17,6 +17,8 @@ import {
   CardTitle,
 } from "../client/components/ui/card";
 import { cn } from "../client/utils";
+import { SeoHead } from "../seo/SeoHead";
+import { getCanonicalUrl, siteMetadata } from "../seo/site";
 import {
   PaymentPlanId,
   paymentPlans,
@@ -71,6 +73,24 @@ export function PricingPage() {
   } = useQuery(getCustomerPortalUrl, { enabled: isUserSubscribed });
 
   const navigate = useNavigate();
+  const pricingStructuredData = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "@id": `${getCanonicalUrl("/pricing")}#application`,
+    name: siteMetadata.name,
+    description: siteMetadata.description,
+    url: getCanonicalUrl("/pricing"),
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Cross-platform",
+    offers: Object.values(PaymentPlanId).map((planId) => ({
+      "@type": "Offer",
+      name: paymentPlanCards[planId].name,
+      description: paymentPlanCards[planId].description,
+      price: paymentPlanCards[planId].price.replace("$", ""),
+      priceCurrency: "USD",
+      url: `${getCanonicalUrl("/pricing")}#${planId}`,
+    })),
+  };
 
   async function handleBuyNowClick(paymentPlanId: PaymentPlanId) {
     if (!user) {
@@ -119,6 +139,12 @@ export function PricingPage() {
 
   return (
     <div className="py-10 lg:mt-10">
+      <SeoHead
+        title={`Pricing — ${siteMetadata.name}`}
+        description={`Compare ${siteMetadata.name} plans and choose the subscription or credit package that fits your needs.`}
+        path="/pricing"
+        structuredData={pricingStructuredData}
+      />
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
         <div id="pricing" className="mx-auto max-w-4xl text-center">
           <h2 className="text-foreground mt-2 text-4xl font-bold tracking-tight sm:text-5xl">

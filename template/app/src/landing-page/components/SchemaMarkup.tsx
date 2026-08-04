@@ -1,18 +1,25 @@
 // JSON-LD structured data for SEO. Helps search engines and LLMs understand
-// your app so it can appear in rich results and AI answers. Customize the
-// placeholders below to match your product. See https://schema.org for types.
+// your app so it can appear in rich results and AI answers. Customize the site
+// metadata and content to match your product. See https://schema.org for types.
+import {
+  getCanonicalUrl,
+  getSocialImageUrl,
+  siteMetadata,
+} from "../../seo/site";
+import { faqs } from "../contentSections";
+
 const schema = {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "SoftwareApplication",
-      "@id": "https://your-saas-app.com/#software",
-      name: "Your Open SaaS App",
-      description: "Your apps main description and features.",
-      url: "https://your-saas-app.com",
+      "@id": `${siteMetadata.url}/#software`,
+      name: siteMetadata.name,
+      description: siteMetadata.description,
+      url: siteMetadata.url,
       applicationCategory: "BusinessApplication",
       operatingSystem: "Cross-platform",
-      image: "https://your-saas-app.com/public-banner.webp",
+      image: getSocialImageUrl(),
       offers: {
         "@type": "Offer",
         price: "0",
@@ -21,10 +28,22 @@ const schema = {
     },
     {
       "@type": "WebSite",
-      "@id": "https://your-saas-app.com/#website",
-      url: "https://your-saas-app.com",
-      name: "Your Open SaaS App",
-      description: "Your apps main description and features.",
+      "@id": `${siteMetadata.url}/#website`,
+      url: siteMetadata.url,
+      name: siteMetadata.name,
+      description: siteMetadata.description,
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${getCanonicalUrl("/")}#faq`,
+      mainEntity: faqs.map((faq) => ({
+        "@type": "Question",
+        name: faq.question,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: faq.answer,
+        },
+      })),
     },
   ],
 };
