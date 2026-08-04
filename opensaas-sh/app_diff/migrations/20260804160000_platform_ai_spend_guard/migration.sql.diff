@@ -1,0 +1,155 @@
+--- template/app/migrations/20260804160000_platform_ai_spend_guard/migration.sql
++++ opensaas-sh/app/migrations/20260804160000_platform_ai_spend_guard/migration.sql
+@@ -0,0 +1,152 @@
++-- CreateEnum
++CREATE TYPE "AiControlScope" AS ENUM ('PLATFORM', 'OPERATION');
++
++-- CreateEnum
++CREATE TYPE "AiCallStatus" AS ENUM ('RESERVED', 'PROVIDER_STARTED', 'SUCCEEDED', 'FAILED', 'OUTCOME_UNKNOWN');
++
++-- CreateTable
++CREATE TABLE "AiSpendPolicy" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "scope" "AiControlScope" NOT NULL,
++    "scopeKey" TEXT NOT NULL,
++    "enabled" BOOLEAN NOT NULL DEFAULT true,
++    "dailyBudgetMicroUsd" BIGINT NOT NULL,
++
++    CONSTRAINT "AiSpendPolicy_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateTable
++CREATE TABLE "AiSpendWindow" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "scope" "AiControlScope" NOT NULL,
++    "scopeKey" TEXT NOT NULL,
++    "periodStart" TIMESTAMP(3) NOT NULL,
++    "budgetMicroUsd" BIGINT NOT NULL,
++    "reservedMicroUsd" BIGINT NOT NULL DEFAULT 0,
++    "spentMicroUsd" BIGINT NOT NULL DEFAULT 0,
++
++    CONSTRAINT "AiSpendWindow_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateTable
++CREATE TABLE "AiCall" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "updatedAt" TIMESTAMP(3) NOT NULL,
++    "userId" TEXT NOT NULL,
++    "responseId" TEXT,
++    "operation" TEXT NOT NULL,
++    "idempotencyKey" TEXT NOT NULL,
++    "requestHash" TEXT NOT NULL,
++    "status" "AiCallStatus" NOT NULL DEFAULT 'RESERVED',
++    "model" TEXT NOT NULL,
++    "pricingVersion" TEXT NOT NULL,
++    "reservedMicroUsd" BIGINT NOT NULL,
++    "actualMicroUsd" BIGINT,
++    "settledMicroUsd" BIGINT,
++    "creditReserved" BOOLEAN NOT NULL DEFAULT false,
++    "creditRefunded" BOOLEAN NOT NULL DEFAULT false,
++    "providerAttemptId" TEXT,
++    "providerRequestId" TEXT,
++    "providerStartedAt" TIMESTAMP(3),
++    "leaseExpiresAt" TIMESTAMP(3),
++    "inputTokens" INTEGER,
++    "outputTokens" INTEGER,
++    "latencyMs" INTEGER,
++    "errorCode" TEXT,
++    "errorMessage" TEXT,
++    "settledAt" TIMESTAMP(3),
++
++    CONSTRAINT "AiCall_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateTable
++CREATE TABLE "AiControlAudit" (
++    "id" TEXT NOT NULL,
++    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    "actorUserId" TEXT,
++    "scope" "AiControlScope" NOT NULL,
++    "scopeKey" TEXT NOT NULL,
++    "action" TEXT NOT NULL,
++    "before" JSONB NOT NULL,
++    "after" JSONB NOT NULL,
++    "reason" TEXT NOT NULL,
++    "aiCallId" TEXT,
++
++    CONSTRAINT "AiControlAudit_pkey" PRIMARY KEY ("id")
++);
++
++-- CreateIndex
++CREATE INDEX "AiSpendPolicy_enabled_idx" ON "AiSpendPolicy"("enabled");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiSpendPolicy_scope_scopeKey_key" ON "AiSpendPolicy"("scope", "scopeKey");
++
++-- CreateIndex
++CREATE INDEX "AiSpendWindow_periodStart_idx" ON "AiSpendWindow"("periodStart");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiSpendWindow_scope_scopeKey_periodStart_key" ON "AiSpendWindow"("scope", "scopeKey", "periodStart");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiCall_responseId_key" ON "AiCall"("responseId");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_operation_status_idx" ON "AiCall"("userId", "operation", "status");
++
++-- CreateIndex
++CREATE INDEX "AiCall_userId_operation_createdAt_idx" ON "AiCall"("userId", "operation", "createdAt");
++
++-- CreateIndex
++CREATE INDEX "AiCall_status_leaseExpiresAt_idx" ON "AiCall"("status", "leaseExpiresAt");
++
++-- CreateIndex
++CREATE UNIQUE INDEX "AiCall_userId_operation_idempotencyKey_key" ON "AiCall"("userId", "operation", "idempotencyKey");
++
++-- CreateIndex
++CREATE INDEX "AiControlAudit_scope_scopeKey_createdAt_idx" ON "AiControlAudit"("scope", "scopeKey", "createdAt");
++
++-- CreateIndex
++CREATE INDEX "AiControlAudit_aiCallId_idx" ON "AiControlAudit"("aiCallId");
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
++
++-- AddForeignKey
++ALTER TABLE "AiCall" ADD CONSTRAINT "AiCall_responseId_fkey" FOREIGN KEY ("responseId") REFERENCES "GptResponse"("id") ON DELETE SET NULL ON UPDATE CASCADE;
++
++-- AddCheckConstraint
++ALTER TABLE "AiSpendPolicy"
++ADD CONSTRAINT "AiSpendPolicy_dailyBudgetMicroUsd_nonnegative_check"
++CHECK ("dailyBudgetMicroUsd" >= 0);
++
++-- AddCheckConstraint
++ALTER TABLE "AiSpendWindow"
++ADD CONSTRAINT "AiSpendWindow_amounts_nonnegative_check"
++CHECK (
++    "budgetMicroUsd" >= 0
++    AND "reservedMicroUsd" >= 0
++    AND "spentMicroUsd" >= 0
++);
++
++-- AddCheckConstraint
++ALTER TABLE "AiCall"
++ADD CONSTRAINT "AiCall_amounts_nonnegative_check"
++CHECK (
++    "reservedMicroUsd" >= 0
++    AND ("actualMicroUsd" IS NULL OR "actualMicroUsd" >= 0)
++    AND ("settledMicroUsd" IS NULL OR "settledMicroUsd" >= 0)
++);
++
++-- AddCheckConstraint
++ALTER TABLE "AiCall"
++ADD CONSTRAINT "AiCall_usage_nonnegative_check"
++CHECK (
++    ("inputTokens" IS NULL OR "inputTokens" >= 0)
++    AND ("outputTokens" IS NULL OR "outputTokens" >= 0)
++    AND ("latencyMs" IS NULL OR "latencyMs" >= 0)
++);
