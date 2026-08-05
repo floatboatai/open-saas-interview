@@ -3,6 +3,14 @@ import fs from "fs-extra";
 import { globSync } from "glob";
 import path from "path";
 
+// Optional prompt quality scorer (off by default, see PROMPT_OPTIMIZE).
+// Top-level import lets tsx pre-transform the .ts file once at startup.
+let optimizePrompt = null;
+if (process.env.PROMPT_OPTIMIZE === "1") {
+  const mod = await import("./prompt-optimizer/src/index.ts");
+  optimizePrompt = mod.optimizePrompt;
+}
+
 const BLOG_ROOT = process.cwd();
 const PUBLIC_DIR = path.join(BLOG_ROOT, "public");
 const DOCS_BASE_DIR = path.join(BLOG_ROOT, "src/content/docs");
@@ -45,8 +53,19 @@ function cleanContent(content) {
 async function generateFiles() {
   console.log("Starting LLM file generation...");
 
-  const introSummary =
+  let introSummary =
     "> Open SaaS is a free, open-source, full-stack starter kit for building SaaS applications quickly. It leverages the [Wasp](https://wasp.sh/docs) framework (React, Node.js, Prisma) and integrates with various services like Stripe/Lemon Squeezy, OpenAI API, AWS S3, and different email providers.";
+
+  // Opt-in: run the prompt optimizer on the intro summary so the LLMs that
+  // consume this file see a stronger "system prompt". Off by default to
+  // preserve the existing build output. Enable with PROMPT_OPTIMIZE=1.
+  if (optimizePrompt) {
+    const result = optimizePrompt(introSummary);
+    console.log(
+      `  [prompt-optimizer] summary score: ${(result.before.overall * 100).toFixed(0)} → ${(result.after.overall * 100).toFixed(0)}`,
+    );
+    introSummary = result.optimized;
+  }
 
   const orderedSourceFiles = [];
   const fullConcatenatedFileUrl = OPEN_SAAS_DOCS_BASE_URL + LLM_FULL_FILENAME;

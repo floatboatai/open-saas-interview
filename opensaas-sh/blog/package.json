@@ -8,7 +8,9 @@
     "dev": "astro dev",
     "generate-llm-files": "node ./scripts/generate-llm-files.mjs",
     "preview": "astro preview",
-    "start": "astro dev"
+    "start": "astro dev",
+    "prompt:optimize": "tsx scripts/prompt-optimizer/cli.ts",
+    "prompt:test": "node --import tsx --test scripts/prompt-optimizer/tests/scorer.test.ts scripts/prompt-optimizer/tests/rewriter.test.ts scripts/prompt-optimizer/tests/examples.test.ts"
   },
   "dependencies": {
     "@astrojs/check": "^0.9.4",
@@ -26,6 +28,7 @@
     "front-matter": "^4.0.2",
     "fs-extra": "^11.3.0",
     "glob": "^11.0.2",
-    "path": "^0.12.7"
+    "path": "^0.12.7",
+    "tsx": "^4.19.2"
   }
 }
