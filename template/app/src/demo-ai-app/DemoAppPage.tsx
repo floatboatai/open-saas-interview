@@ -11,7 +11,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -25,6 +25,10 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import {
+  extractAiErrorCode,
+  shouldRetainClientIdempotencyKey,
+} from "./ai-control/clientIdempotency";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
@@ -129,6 +133,7 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const generationKeyRef = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -136,6 +141,7 @@ function NewTaskForm({
   const handleSubmit = async () => {
     try {
       await handleCreateTask({ description });
+      generationKeyRef.current = null;
       setDescription("");
     } catch (err) {
       const message =
@@ -147,17 +153,24 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
-      const response = await generateGptResponse({
+      generationKeyRef.current ??= crypto.randomUUID();
+      const generated = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey: generationKeyRef.current,
       });
-      if (response) {
-        setResponse(response);
+      if (generated) {
+        setResponse(generated.result);
+        generationKeyRef.current = null;
       }
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
           ? err.statusCode
           : undefined;
+      const errorCode = extractAiErrorCode(err);
+      if (!shouldRetainClientIdempotencyKey(errorCode)) {
+        generationKeyRef.current = null;
+      }
       if (statusCode === 402) {
         toast({
           title: "⚠️ You are out of credits!",
@@ -230,6 +243,9 @@ function NewTaskForm({
                 isDone={task.isDone}
                 description={task.description}
                 time={task.time}
+                onIntentChanged={() => {
+                  generationKeyRef.current = null;
+                }}
               />
             ))}
             <div className="flex flex-col gap-3">
@@ -248,7 +264,10 @@ function NewTaskForm({
                   max={24}
                   className="min-w-28 text-center"
                   value={todaysHours}
-                  onChange={(e) => setTodaysHours(+e.currentTarget.value)}
+                  onChange={(e) => {
+                    generationKeyRef.current = null;
+                    setTodaysHours(+e.currentTarget.value);
+                  }}
                 />
               </div>
             </div>
@@ -291,14 +310,17 @@ function NewTaskForm({
   );
 }
 
-type TodoProps = Pick<Task, "id" | "isDone" | "description" | "time">;
+type TodoProps = Pick<Task, "id" | "isDone" | "description" | "time"> & {
+  onIntentChanged: () => void;
+};
 
-function Todo({ id, isDone, description, time }: TodoProps) {
+function Todo({ id, isDone, description, time, onIntentChanged }: TodoProps) {
   const handleCheckboxChange = async (checked: boolean) => {
     await updateTask({
       id,
       isDone: checked,
     });
+    onIntentChanged();
   };
 
   const handleTimeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -306,10 +328,12 @@ function Todo({ id, isDone, description, time }: TodoProps) {
       id,
       time: e.currentTarget.value,
     });
+    onIntentChanged();
   };
 
   const handleDeleteClick = async () => {
     await deleteTask({ id });
+    onIntentChanged();
   };
 
   return (

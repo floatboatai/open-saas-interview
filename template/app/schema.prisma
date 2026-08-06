@@ -7,105 +7,254 @@ generator client {
   provider = "prisma-client-js"
 }
 
+enum AiInvocationStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  OUTCOME_UNKNOWN
+}
+
+enum AiCreditStatus {
+  NOT_REQUIRED
+  RESERVED
+  CONSUMED
+  REFUNDED
+}
+
+enum AiAttemptOutcome {
+  RECEIVED
+  ACCEPTED
+  REPLAYED
+  IN_PROGRESS
+  REJECTED_INVALID_INPUT
+  REJECTED_INPUT_LIMIT
+  REJECTED_NO_CREDIT
+  REJECTED_RATE_LIMIT
+  REJECTED_ADMISSION_BUSY
+  REJECTED_DEPLOYMENT_DISABLED
+  REJECTED_IDEMPOTENCY_CONFLICT
+  PROVIDER_REJECTED
+  PROVIDER_OUTPUT_INVALID
+  LOCAL_DISPATCH_FAILED
+  OUTCOME_UNKNOWN
+  SUCCEEDED
+}
+
 model User {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  email                     String?         @unique
-  username                  String?         @unique
-  isAdmin                   Boolean         @default(false)
+  email    String? @unique
+  username String? @unique
+  isAdmin  Boolean @default(false)
 
-  paymentProcessorUserId    String?         @unique
-  lemonSqueezyCustomerPortalUrl String?     // You can delete this if you're not using Lemon Squeezy as your payments processor.
-  subscriptionStatus        String?         // 'active', 'cancel_at_period_end', 'past_due', 'deleted'
-  subscriptionPlan          String?         // 'hobby', 'pro'
-  datePaid                  DateTime?
-  credits                   Int             @default(3)
+  paymentProcessorUserId        String?   @unique
+  lemonSqueezyCustomerPortalUrl String? // You can delete this if you're not using Lemon Squeezy as your payments processor.
+  subscriptionStatus            String? // 'active', 'cancel_at_period_end', 'past_due', 'deleted'
+  subscriptionPlan              String? // 'hobby', 'pro'
+  datePaid                      DateTime?
+  credits                       Int       @default(3)
 
-  gptResponses              GptResponse[]
-  contactFormMessages       ContactFormMessage[]
-  tasks                     Task[]
-  files                     File[]
+  gptResponses                GptResponse[]
+  aiInvocations               AiInvocation[]
+  aiInvocationAttempts        AiInvocationAttempt[]
+  aiAttemptSuppressionBuckets AiAttemptSuppressionBucket[]
+  contactFormMessages         ContactFormMessage[]
+  tasks                       Task[]
+  files                       File[]
 }
 
 model GptResponse {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
-  updatedAt                 DateTime        @updatedAt
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  content                   String
+  content String
+
+  invocation AiInvocation?
 }
 
 model Task {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  description               String
-  time                      String          @default("1")
-  isDone                    Boolean         @default(false)
+  description String
+  time        String  @default("1")
+  isDone      Boolean @default(false)
+
+  @@index([userId, createdAt, id])
+}
+
+model AiInvocation {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  operation                    String @db.VarChar(64)
+  operationVersion             Int
+  idempotencyKey               String @db.Uuid
+  hours                        Int
+  idempotencyPayloadHash       String @db.VarChar(64)
+  idempotencyHashVersion       Int
+  requestHashKeyId             String @db.VarChar(64)
+  executionSnapshotHash        String @db.VarChar(64)
+  executionSnapshotHashVersion Int
+  configFingerprint            String @db.VarChar(64)
+
+  status    AiInvocationStatus
+  errorCode String?            @db.VarChar(64)
+
+  provider                  String   @db.VarChar(32)
+  model                     String   @db.VarChar(128)
+  promptTemplateVersion     Int
+  toolSchemaVersion         Int
+  temperature               Float
+  maxCompletionTokens       Int
+  providerTimeoutMs         Int
+  providerMaxRetries        Int
+  providerRequestId         String?  @db.VarChar(255)
+  providerDispatchStartedAt DateTime @db.Timestamptz(3)
+
+  taskCount                 Int
+  taskFieldCharacters       Int
+  canonicalRequestUtf8Bytes Int
+  inputTokens               Int?
+  outputTokens              Int?
+  totalTokens               Int?
+
+  creditAmount Int
+  creditStatus AiCreditStatus
+
+  responseId String?               @unique
+  response   GptResponse?          @relation(fields: [responseId], references: [id], onDelete: Restrict)
+  attempts   AiInvocationAttempt[]
+
+  leaseOwner       String    @db.VarChar(128)
+  leaseVersion     Int
+  leaseExpiresAt   DateTime  @db.Timestamptz(3)
+  lastTransitionAt DateTime  @db.Timestamptz(3)
+  startedAt        DateTime  @db.Timestamptz(3)
+  completedAt      DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, operation, idempotencyKey])
+  @@index([userId, providerDispatchStartedAt])
+  @@index([userId, status])
+  @@index([status, leaseExpiresAt])
+  @@index([status, createdAt, id])
+  @@index([operation, createdAt, id])
+  @@index([userId, createdAt, id])
+  @@index([createdAt, id])
+}
+
+model AiInvocationAttempt {
+  id           String        @id @default(uuid())
+  invocationId String?
+  invocation   AiInvocation? @relation(fields: [invocationId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  operation                    String  @db.VarChar(64)
+  idempotencyKey               String  @db.Uuid
+  hours                        Int
+  idempotencyPayloadHash       String  @db.VarChar(64)
+  idempotencyHashVersion       Int
+  requestHashKeyId             String  @db.VarChar(64)
+  executionSnapshotHash        String? @db.VarChar(64)
+  executionSnapshotHashVersion Int?
+
+  outcome     AiAttemptOutcome
+  httpStatus  Int?
+  errorCode   String?          @db.VarChar(64)
+  startedAt   DateTime         @db.Timestamptz(3)
+  completedAt DateTime?        @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, startedAt])
+  @@index([invocationId, createdAt])
+  @@index([createdAt])
+}
+
+model AiAttemptSuppressionBucket {
+  id                     String   @id @default(uuid())
+  userId                 String
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  operation              String   @db.VarChar(64)
+  windowStartedAt        DateTime @db.Timestamptz(3)
+  suppressedAttemptCount Int      @default(1)
+  firstSuppressedAt      DateTime @db.Timestamptz(3)
+  lastSuppressedAt       DateTime @db.Timestamptz(3)
+  createdAt              DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, operation, windowStartedAt])
+  @@index([userId, windowStartedAt])
+  @@index([createdAt])
 }
 
 model File {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  name                      String
-  type                      String
-  s3Key                     String
+  name  String
+  type  String
+  s3Key String
 }
 
 model DailyStats {
-  id                               Int             @id @default(autoincrement())
-  date                             DateTime        @default(now()) @unique
+  id   Int      @id @default(autoincrement())
+  date DateTime @unique @default(now())
 
-  totalViews                       Int             @default(0)
-  prevDayViewsChangePercent        String          @default("0")
-  userCount                        Int             @default(0)
-  paidUserCount                    Int             @default(0)
-  userDelta                        Int             @default(0)
-  paidUserDelta                    Int             @default(0)
-  totalRevenue                     Float           @default(0)
-  totalProfit                      Float           @default(0)
+  totalViews                Int    @default(0)
+  prevDayViewsChangePercent String @default("0")
+  userCount                 Int    @default(0)
+  paidUserCount             Int    @default(0)
+  userDelta                 Int    @default(0)
+  paidUserDelta             Int    @default(0)
+  totalRevenue              Float  @default(0)
+  totalProfit               Float  @default(0)
 
-  sources                          PageViewSource[]
+  sources PageViewSource[]
 }
 
 model PageViewSource {
+  name String
+  date DateTime @default(now())
+
+  dailyStats   DailyStats? @relation(fields: [dailyStatsId], references: [id])
+  dailyStatsId Int?
+
+  visitors Int
+
   @@id([date, name])
-  name                     String
-  date                     DateTime        @default(now())
-
-  dailyStats               DailyStats?     @relation(fields: [dailyStatsId], references: [id])
-  dailyStatsId             Int?
-
-  visitors                 Int
 }
 
 model Logs {
-  id                       Int             @id @default(autoincrement())
-  createdAt                DateTime        @default(now())
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
 
-  message                  String
-  level                    String
+  message String
+  level   String
 }
 
 model ContactFormMessage {
-  id                        String          @id @default(uuid())
-  createdAt                 DateTime        @default(now())
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
 
-  user                      User            @relation(fields: [userId], references: [id])
-  userId                    String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  content                   String
-  isRead                    Boolean         @default(false)
-  repliedAt                 DateTime?
+  content   String
+  isRead    Boolean   @default(false)
+  repliedAt DateTime?
 }

@@ -1,0 +1,5 @@
+FROM node:24-bookworm
+
+RUN npm install --global @wasp.sh/wasp-cli@0.25.0
+
+WORKDIR /app

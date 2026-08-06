@@ -67,3 +67,28 @@ You can copy and paste the `.github/` directory containing the `e2e-tests.yml` w
 In order for these tests to run correctly on GitHub, you need to provide the environment variables mentioned in the `e2e-tests.yml` file within your GitHub repository's "Actions" secrets so that they can be accessed by the tests.
 
 Upon pushing to the repository's main branch, or creating a PR against the main branch, the tests will run in the CI/CD pipeline.
+
+# AI cost-control E2E
+
+The AI-specific suite uses PostgreSQL 16, Wasp 0.25, and a deterministic
+OpenAI-compatible fake. It never calls a real OpenAI or payment account. The
+database name is fixed to `awai_e2e_ai_control_test`, so the same safety suffix
+guard used by the integration suite applies.
+
+Run the app workspace from a Linux or WSL-native filesystem. A Windows bind
+mount can make Vite SSR optimization slow enough that the API readiness probe
+is healthy while `/demo-app` still exceeds Playwright's bounded page timeout.
+
+```bash
+docker compose -f docker-compose.ai-control.yml up -d --wait --build
+curl --fail http://127.0.0.1:3001/internal/ai-readiness
+npm ci
+npx playwright install --with-deps chromium
+npm run e2e:ai-control
+docker compose -f docker-compose.ai-control.yml down
+```
+
+The suite proves readiness, terminal-error idempotency-key rotation, successful
+replay without redispatch, payload conflict, attempt-flood suppression, credit
+rejection, and execution-snapshot input limits. The fake Provider exposes only
+local control and dispatch-count endpoints.

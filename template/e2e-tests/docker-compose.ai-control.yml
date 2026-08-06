@@ -1,0 +1,64 @@
+services:
+  postgres-ai-control:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: awai_e2e_ai_control_test
+      POSTGRES_USER: ai_test
+      POSTGRES_PASSWORD: ai_test_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai_test -d awai_e2e_ai_control_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+      - "127.0.0.1:55433:5432"
+
+  fake-openai:
+    image: node:24-alpine
+    working_dir: /e2e
+    command: node support/fake-openai-server.mjs
+    volumes:
+      - ./:/e2e:ro
+    ports:
+      - "4010:4010"
+
+  wasp-ai-control:
+    build:
+      context: ./support
+      dockerfile: Dockerfile.wasp
+    working_dir: /app
+    command: >-
+      bash -lc "wasp install &&
+      wasp compile &&
+      npx prisma db push --schema=.wasp/out/db/schema.prisma --skip-generate &&
+      npm run db:ai-control:safety:migrate &&
+      wasp start"
+    env_file:
+      - ./support/ai-e2e.env.example
+    environment:
+      DATABASE_URL: postgresql://ai_test:ai_test_password@postgres-ai-control:5432/awai_e2e_ai_control_test?schema=public
+      OPENAI_BASE_URL: http://fake-openai:4010/v1
+    volumes:
+      - ../app:/app
+      - wasp-ai-control-node-modules:/app/node_modules
+    ports:
+      - "3000:3000"
+      - "3001:3001"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "fetch(''http://127.0.0.1:3001/internal/ai-readiness'',{cache:''no-store''}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 5m
+    depends_on:
+      postgres-ai-control:
+        condition: service_healthy
+      fake-openai:
+        condition: service_started
+
+volumes:
+  wasp-ai-control-node-modules:
