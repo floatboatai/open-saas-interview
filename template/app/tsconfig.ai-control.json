@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "noEmit": true
+  },
+  "files": [
+    "src/demo-ai-app/ai-control/canonical.ts",
+    "src/demo-ai-app/ai-control/clientIdempotency.ts",
+    "src/demo-ai-app/ai-control/config.ts",
+    "src/demo-ai-app/ai-control/controlledUserDeletion.ts",
+    "src/demo-ai-app/ai-control/databaseErrors.ts",
+    "src/demo-ai-app/ai-control/hashing.ts",
+    "src/demo-ai-app/ai-control/idempotency.ts",
+    "src/demo-ai-app/ai-control/limits.ts",
+    "src/demo-ai-app/ai-control/openAiTransport.ts",
+    "src/demo-ai-app/ai-control/provider.ts",
+    "src/demo-ai-app/ai-control/prismaRepository.ts",
+    "src/demo-ai-app/ai-control/queryContracts.ts",
+    "src/demo-ai-app/ai-control/readiness.ts",
+    "src/demo-ai-app/ai-control/readinessApi.ts",
+    "src/demo-ai-app/ai-control/service.ts",
+    "src/demo-ai-app/ai-control/stateMachine.ts",
+    "src/demo-ai-app/ai-control/integration/testDatabase.ts",
+    "src/demo-ai-app/ai-control/integration/repository.integration.test.ts"
+  ]
+}
