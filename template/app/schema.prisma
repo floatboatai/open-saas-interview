@@ -22,10 +22,18 @@ model User {
   datePaid                  DateTime?
   credits                   Int             @default(3)
 
+  // AI 成本控制新增字段
+  totalAiCalls              Int             @default(0)
+  totalAiCostUsd            Float           @default(0)
+  lastAiCallAt              DateTime?
+  aiCallCountWindow         Int             @default(0)
+  aiCallWindowStart         DateTime?
+
   gptResponses              GptResponse[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiCallLogs                AICallLog[]
 }
 
 model GptResponse {
@@ -108,4 +116,32 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AICallLog {
+  id               String   @id @default(uuid())
+  createdAt        DateTime @default(now())
+
+  userId           String
+  user             User     @relation(fields: [userId], references: [id])
+
+  // 调用信息
+  action           String   // 如 'generateGptResponse'
+  model            String   // 如 'gpt-3.5-turbo'
+  provider         String   @default("openai")
+
+  // Token 用量
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  totalTokens      Int      @default(0)
+  estimatedCostUsd Float    @default(0)
+
+  // 执行信息
+  durationMs       Int      @default(0)
+  status           String   // 'success' | 'error' | 'rate_limited' | 'insufficient_credits'
+  errorMessage     String?
+
+  // 去重 & 追踪
+  idempotencyKey   String?  @unique
+  userIp           String?
 }

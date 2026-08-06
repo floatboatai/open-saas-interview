@@ -14,6 +14,7 @@ import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
+import { safeAiCall } from "../ai-cost-control/operations";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
@@ -47,8 +48,18 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
+  // AI 调用统一走 safeAiCall，自动获得：
+  // - 额度预扣（防止并发绕过）
+  // - 速率限制（滑动窗口，每用户每分钟 10 次）
+  // - 调用日志记录（AICallLog 表）
+  // - API 失败自动退款 + 记录错误
+  const generatedSchedule = await safeAiCall(
+    context.user.id,
+    'generateGptResponse',
+    'gpt-3.5-turbo',
+    () => generateScheduleWithGpt(tasks, hours),
+  );
+
   if (generatedSchedule === null) {
     throw new HttpError(
       500,
@@ -56,54 +67,17 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const createResponse = context.entities.GptResponse.create({
+  // 保存 GPT 响应（不在这里扣 credits，safeAiCall 已经处理了）
+  console.log("Saving response");
+  await context.entities.GptResponse.create({
     data: {
       user: { connect: { id: context.user.id } },
       content: JSON.stringify(generatedSchedule),
     },
   });
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
   return generatedSchedule;
 };
-
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),
