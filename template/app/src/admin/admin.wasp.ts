@@ -6,6 +6,7 @@ import { UsersDashboardPage } from "./dashboards/users/UsersDashboardPage" with 
 import { CalendarPage } from "./elements/calendar/CalendarPage" with { type: "ref" };
 import { SettingsPage } from "./elements/settings/SettingsPage" with { type: "ref" };
 import { ButtonsPage } from "./elements/ui-elements/ButtonsPage" with { type: "ref" };
+import { CostDashboardPage } from "../ai-cost-control/CostDashboardPage" with { type: "ref" };
 
 export const adminSpec: Spec = [
   route(
@@ -37,5 +38,10 @@ export const adminSpec: Spec = [
     "AdminMessagesRoute",
     "/admin/messages",
     page(MessagesPage, { authRequired: true }),
+  ),
+  route(
+    "AdminAICostRoute",
+    "/admin/ai-cost",
+    page(CostDashboardPage, { authRequired: true }),
   ),
 ];
