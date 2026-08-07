@@ -1,7 +1,6 @@
-import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError, prisma } from "wasp/server";
+import { env, HttpError } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
@@ -13,6 +12,13 @@ import type {
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
+import {
+  assertWithinRateLimit,
+  beginGptRequest,
+  completeGptRequestSuccess,
+  failGptRequestAndRefund,
+  type GptTokenUsage,
+} from "./gpt";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
@@ -39,63 +45,53 @@ export const generateGptResponse: GenerateGptResponse<
     generateGptResponseInputSchema,
     rawArgs,
   );
-  const tasks = await context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
+
+  await assertWithinRateLimit(context.user.id);
+
+  const gptRequest = await beginGptRequest({
+    userId: context.user.id,
+    hours,
+    isSubscribed: isUserSubscribed(context.user),
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
-
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
-  });
-
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
+  const startedAt = Date.now();
+  try {
+    const tasks = await context.entities.Task.findMany({
+      where: {
+        user: {
+          id: context.user.id,
         },
-      });
-      transactions.push(decrementCredit);
-    } else {
+      },
+    });
+
+    const result = await generateScheduleWithGpt(tasks, hours);
+    if (result === null) {
       throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
+        500,
+        "Encountered a problem in communication with OpenAI",
       );
     }
+
+    await completeGptRequestSuccess({
+      requestId: gptRequest.id,
+      userId: context.user.id,
+      scheduleContent: JSON.stringify(result.schedule),
+      usage: result.usage,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return result.schedule;
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown GPT request error";
+    await failGptRequestAndRefund({
+      requestId: gptRequest.id,
+      userId: context.user.id,
+      errorMessage,
+      durationMs: Date.now() - startedAt,
+    });
+    throw error;
   }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
-  return generatedSchedule;
 };
 
 function isUserSubscribed(user: User) {
@@ -243,7 +239,7 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<{ schedule: GeneratedSchedule; usage: GptTokenUsage } | null> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
@@ -287,7 +283,16 @@ async function generateScheduleWithGpt(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  if (gptResponse === undefined) {
+    return null;
+  }
+
+  return {
+    schedule: generatedScheduleSchema.parse(JSON.parse(gptResponse)),
+    usage: {
+      promptTokens: completion.usage?.prompt_tokens,
+      completionTokens: completion.usage?.completion_tokens,
+      totalTokens: completion.usage?.total_tokens,
+    },
+  };
 }
