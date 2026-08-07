@@ -175,6 +175,15 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Too many requests",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Please wait a moment and try again.",
+          variant: "destructive",
+        });
       } else {
         toast({
           title: "Error",
