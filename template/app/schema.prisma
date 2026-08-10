@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiAuditLogs               AIAuditLog[]
 }
 
 model GptResponse {
@@ -37,6 +38,7 @@ model GptResponse {
   userId                    String
 
   content                   String
+  idempotencyKey            String?         @unique
 }
 
 model Task {
@@ -108,4 +110,33 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AIAuditLog {
+  id               String    @id @default(uuid())
+  createdAt        DateTime  @default(now())
+
+  user             User      @relation(fields: [userId], references: [id])
+  userId           String
+
+  operation        String    // e.g. "generateGptResponse"
+  model            String?   // e.g. "gpt-3.5-turbo"
+  promptTokens     Int?
+  completionTokens Int?
+  estimatedCost    Float?    // USD
+
+  idempotencyKey   String?   @unique
+  status           String    @default("success") // success | rate_limited | error
+  ip               String?
+  userAgent        String?
+  metadata         String?   // JSON string for additional info
+}
+
+model AIRateLimit {
+  id           String    @id @default(uuid())
+  userId       String
+  windowStart  DateTime  // truncated to hour boundary
+  requestCount Int       @default(1)
+
+  @@unique([userId, windowStart])
 }

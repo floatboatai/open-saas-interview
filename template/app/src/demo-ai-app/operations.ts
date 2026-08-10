@@ -1,4 +1,3 @@
-import type { PrismaPromise } from "@prisma/client";
 import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
@@ -12,6 +11,12 @@ import type {
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
+import {
+  checkIdempotency,
+  createAuditLog,
+  extractTokenUsage,
+} from "../server/aiAuditLog";
+import { checkRateLimit, cleanupExpiredRateLimits } from "../server/rateLimiter";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
@@ -20,6 +25,7 @@ const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 //#region Actions
 const generateGptResponseInputSchema = z.object({
   hours: z.number(),
+  idempotencyKey: z.string().optional(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -35,66 +41,107 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
+  const { hours, idempotencyKey } = ensureArgsSchemaOrThrowHttpError(
     generateGptResponseInputSchema,
     rawArgs,
   );
+  const userId = context.user.id;
+
+  // ── 1. Rate limiting check ──
+  await checkRateLimit(context.user);
+  // Lightweight cleanup of expired rate limit windows (non-blocking)
+  cleanupExpiredRateLimits().catch(() => {});
+
+  // ── 2. Idempotency check ──
+  if (idempotencyKey) {
+    // Check GptResponse first (faster, and contains the actual result)
+    const existingGptResponse = await context.entities.GptResponse.findUnique({
+      where: { idempotencyKey },
+    });
+    if (existingGptResponse) {
+      console.log("Idempotency key matched, returning existing result");
+      return JSON.parse(existingGptResponse.content) as GeneratedSchedule;
+    }
+    // Also check audit log for non-success cases (rate_limited, error)
+    const existingAuditLog = await checkIdempotency(idempotencyKey);
+    if (existingAuditLog) {
+      console.log("Idempotency key matched in audit log, status:", existingAuditLog.status);
+      // For non-success statuses, throw appropriate error
+      if (existingAuditLog.status === "rate_limited") {
+        throw new HttpError(429, "This request was previously rate limited");
+      }
+    }
+  }
+
   const tasks = await context.entities.Task.findMany({
     where: {
       user: {
-        id: context.user.id,
+        id: userId,
       },
     },
   });
 
+  // ── 3. Credits check & decrement in a transaction (prevents race conditions) ──
+  if (!isUserSubscribed(context.user)) {
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+      });
+      if (user.credits <= 0) {
+        throw new HttpError(
+          402,
+          "User has no subscription and is out of credits",
+        );
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: { credits: { decrement: 1 } },
+      });
+    });
+  }
+
+  // ── 4. Call OpenAI ──
   console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
+  const { schedule: generatedSchedule, completion } =
+    await generateScheduleWithGpt(tasks, hours);
   if (generatedSchedule === null) {
+    // Log the error
+    await createAuditLog({
+      userId,
+      operation: "generateGptResponse",
+      model: "gpt-3.5-turbo",
+      idempotencyKey,
+      status: "error",
+      metadata: { reason: "OpenAI returned null response" },
+    });
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
     );
   }
 
-  const createResponse = context.entities.GptResponse.create({
+  // ── 5. Save GptResponse ──
+  const gptResponse = await context.entities.GptResponse.create({
     data: {
-      user: { connect: { id: context.user.id } },
+      user: { connect: { id: userId } },
       content: JSON.stringify(generatedSchedule),
+      idempotencyKey: idempotencyKey || null,
     },
   });
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
+  // ── 6. Log audit entry with token usage ──
+  const tokenUsage = extractTokenUsage(completion);
+  await createAuditLog({
+    userId,
+    operation: "generateGptResponse",
+    model: "gpt-3.5-turbo",
+    tokenUsage: tokenUsage || undefined,
+    idempotencyKey,
+    status: "success",
+    metadata: { taskCount: tasks.length, hours, gptResponseId: gptResponse.id },
+  });
 
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
-    }
-  }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
-
+  console.log("Saved response and audit log");
   return generatedSchedule;
 };
 
@@ -243,7 +290,10 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<{
+  schedule: GeneratedSchedule | null;
+  completion: OpenAI.Chat.Completions.ChatCompletion;
+}> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
@@ -287,7 +337,10 @@ async function generateScheduleWithGpt(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  const schedule =
+    gptResponse !== undefined
+      ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
+      : null;
+
+  return { schedule, completion };
 }
