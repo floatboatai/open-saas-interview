@@ -7,6 +7,7 @@ import {
   Settings,
   Sheet,
   X,
+  Zap,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router";
@@ -193,6 +194,26 @@ export function Sidebar({ sidebarOpen, setSidebarOpen }: SidebarProps) {
                 </NavLink>
               </li>
               {/* <!-- Menu Item Calendar --> */}
+
+              {/* <!-- Menu Item AI Usage --> */}
+              <li>
+                <NavLink
+                  to={routes.AIUsageRoute.to}
+                  end
+                  className={({ isActive }) =>
+                    cn(
+                      "text-muted-foreground hover:bg-accent hover:text-accent-foreground group relative flex items-center gap-2.5 rounded-sm px-4 py-2 font-medium duration-300 ease-in-out",
+                      {
+                        "bg-accent text-accent-foreground": isActive,
+                      },
+                    )
+                  }
+                >
+                  <Zap />
+                  AI Usage
+                </NavLink>
+              </li>
+              {/* <!-- Menu Item AI Usage --> */}
 
               {/* <!-- Menu Item Ui Elements --> */}
               <SidebarLinkGroup
