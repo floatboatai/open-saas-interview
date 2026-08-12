@@ -32,6 +32,7 @@ model User {
   files                     File[]
   author                    Author?
   apiKeys                   ApiKey[]
+  knowledgeDocs             KnowledgeDoc[]
 }
 
 model GptResponse {
@@ -212,7 +213,7 @@ model AiCallLog {
   createdAt                 DateTime        @default(now())
 
   userId                    String
-  agent                     String          // 'write' | 'seo' | 'review'
+  agent                     String          // 'write' | 'seo' | 'review' | 'proxy' | 'embed'
   promptTokens              Int             @default(0)
   // Of `promptTokens`, how many were served from the prompt cache (billed at
   // the much cheaper cache-hit rate). The rest are charged as cache-miss.
@@ -243,6 +244,27 @@ model ApiKey {
 
   lastUsedAt                DateTime?
   revoked                   Boolean         @default(false)
+
+  @@index([userId])
+}
+
+// A source document in an author's RAG knowledge base. This row holds only the
+// metadata + a copy of the raw text; the actual embeddings live in the Qdrant
+// collection (one point per chunk, tagged with this row's id as `docId`). When
+// the write agent runs, relevant chunks are retrieved and injected into the
+// prompt so generated articles are grounded in the author's own material.
+model KnowledgeDoc {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  title                     String          // human label / citation source
+  source                    String          @default("text") // 'text' (paste) | 'upload'
+  content                   String          // the raw text that was embedded
+  charCount                 Int             @default(0)
+  chunkCount                Int             @default(0) // # of vectors stored in Qdrant
 
   @@index([userId])
 }

@@ -1,2 +1,5 @@
 node_modules/
 .wasp/
+
+# Blog CMS local image storage (see src/blog-cms/media.ts, override with BLOG_MEDIA_DIR)
+blog-media/

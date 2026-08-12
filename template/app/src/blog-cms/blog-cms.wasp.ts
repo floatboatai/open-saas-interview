@@ -2,6 +2,7 @@ import { action, api, page, query, route, type Spec } from "@wasp.sh/spec";
 
 import { AiUsagePage } from "./AiUsagePage" with { type: "ref" };
 import { ApiKeysPage } from "./ApiKeysPage" with { type: "ref" };
+import { KnowledgeBasePage } from "./KnowledgeBasePage" with { type: "ref" };
 import { BlogIndexPage } from "./BlogIndexPage" with { type: "ref" };
 import { PostEditorPage } from "./PostEditorPage" with { type: "ref" };
 import { PostsAdminPage } from "./PostsAdminPage" with { type: "ref" };
@@ -15,6 +16,11 @@ import {
   getApiKeys,
   revokeApiKey,
 } from "./apiKeys" with { type: "ref" };
+import {
+  addKnowledgeText,
+  deleteKnowledgeDoc,
+  getKnowledgeDocs,
+} from "./knowledgeOps" with { type: "ref" };
 import {
   createPost,
   deletePost,
@@ -52,6 +58,11 @@ export const blogCmsSpec: Spec = [
     "/api-keys",
     page(ApiKeysPage, { authRequired: true }),
   ),
+  route(
+    "BlogCmsKnowledgeRoute",
+    "/knowledge-base",
+    page(KnowledgeBasePage, { authRequired: true }),
+  ),
   // Public, no-login blog: article list + prerender-friendly article page.
   route("BlogIndexRoute", "/blog", page(BlogIndexPage)),
   route("BlogPublicPostRoute", "/blog/:slug", page(PublicPostPage)),
@@ -64,6 +75,7 @@ export const blogCmsSpec: Spec = [
   query(getTags, { entities: ["Tag"] }),
   query(getAiUsage, { entities: ["AiCallLog", "RateLimit"] }),
   query(getApiKeys, { entities: ["ApiKey"] }),
+  query(getKnowledgeDocs, { entities: ["KnowledgeDoc"] }),
 
   // CRUD + publishing state machine.
   action(createPost, { entities: ["Post", "Author"] }),
@@ -76,6 +88,14 @@ export const blogCmsSpec: Spec = [
   // secret exactly once; the DB only ever holds its hash.
   action(createApiKey, { entities: ["ApiKey"] }),
   action(revokeApiKey, { entities: ["ApiKey"] }),
+
+  // RAG knowledge base: ingest text (chunk -> embed -> Qdrant) + delete. Ingest
+  // is rate-limited + logged through the same guard as the AI agents; the
+  // vectors live in Qdrant, only metadata rows live in KnowledgeDoc.
+  action(addKnowledgeText, {
+    entities: ["KnowledgeDoc", "RateLimit", "AiCallLog"],
+  }),
+  action(deleteKnowledgeDoc, { entities: ["KnowledgeDoc"] }),
 
   // The only blocking AI action: review. Generation (write + SEO) is the SSE
   // route below. Guarded by aiGuard: rate limit + credits + log + idempotency.

@@ -150,17 +150,36 @@ const STREAM_WRITE_SYSTEM =
   '   "keywords": array of 3-8 SEO keywords.\n' +
   "Output nothing after the JSON object.";
 
+// When the author has a knowledge base, we prepend retrieved reference material
+// to the brief. This extra system line tells the model to actually use it (and
+// cite it) rather than ignore it in favour of its own priors.
+const RAG_SYSTEM_ADDENDUM =
+  "\n\nIf reference material is provided with the brief, PREFER its facts, " +
+  "names, and terminology over your own assumptions, and cite the references " +
+  "you rely on inline as [1], [2], etc.";
+
 export async function streamWriteAgent(
   prompt: string,
   onDelta: (text: string) => void,
   signal?: AbortSignal,
+  // Optional RAG context block (from knowledge.retrieveContext). When non-empty
+  // it's injected ahead of the brief and the system prompt is nudged to use it.
+  referenceBlock?: string,
 ): Promise<{ article: string; meta: GeneratedMeta | null; usage?: AiUsage }> {
+  const hasRefs = Boolean(referenceBlock && referenceBlock.trim());
+  const system = hasRefs
+    ? STREAM_WRITE_SYSTEM + RAG_SYSTEM_ADDENDUM
+    : STREAM_WRITE_SYSTEM;
+  const userContent = hasRefs
+    ? `${referenceBlock}\n\nBrief:\n${prompt}\n\nWrite the full article now.`
+    : `Brief:\n${prompt}\n\nWrite the full article now.`;
+
   const stream = await openAi.chat.completions.create(
     {
       model: MODEL,
       messages: [
-        { role: "system", content: STREAM_WRITE_SYSTEM },
-        { role: "user", content: `Brief:\n${prompt}\n\nWrite the full article now.` },
+        { role: "system", content: system },
+        { role: "user", content: userContent },
       ],
       temperature: 1,
       max_completion_tokens: MAX_COMPLETION_TOKENS,

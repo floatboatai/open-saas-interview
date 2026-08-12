@@ -6,6 +6,7 @@ import { type GenerateStream } from "wasp/server/api";
 import * as z from "zod";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { splitTitleBody, streamWriteAgent } from "./agents";
+import { retrieveContext } from "./knowledge";
 import {
   authorizeHold,
   DEFAULT_MAX_USAGE,
@@ -104,6 +105,26 @@ export const generateStream: GenerateStream = async (req, res, context) => {
   });
 
   try {
+    // RAG: retrieve the author's own knowledge-base material relevant to the
+    // brief and inject it into the write prompt. Scoped to this user, best-effort
+    // (a KB/embedding hiccup returns an empty block and we generate un-augmented
+    // rather than failing). No-op when the KB isn't configured.
+    const { block: referenceBlock, hits } = await retrieveContext(
+      prompt,
+      user.id,
+    );
+    if (hits.length > 0) {
+      // Tell the client which sources grounded the article (nice for the UI and
+      // makes the RAG hop observable).
+      res.write(
+        sseFrame({
+          type: "sources",
+          sources: hits.map((h) => ({ title: h.title, score: h.score })),
+        }),
+      );
+      flush();
+    }
+
     // The agent streams the article for live display and returns the parsed SEO
     // metadata trailer (excerpt / tags / meta fields) — one call, no separate
     // SEO step. `meta` is null if the model didn't emit a valid trailer, in
@@ -115,6 +136,7 @@ export const generateStream: GenerateStream = async (req, res, context) => {
         flush();
       },
       controller.signal,
+      referenceBlock,
     );
 
     const { title, body } = splitTitleBody(article);

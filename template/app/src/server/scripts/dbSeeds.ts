@@ -1,5 +1,5 @@
 import { faker } from "@faker-js/faker";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { type User } from "wasp/entities";
 import {
   getSubscriptionPaymentPlanIds,
@@ -44,6 +44,8 @@ function generateMockUserData(): MockUserData {
     createdAt,
     isAdmin: false,
     credits,
+    // Seed the blog-CMS AI wallet so seeded users can exercise the AI features.
+    aiBalance: new Prisma.Decimal(1),
     subscriptionStatus,
     lemonSqueezyCustomerPortalUrl: null,
     paymentProcessorUserId: hasUserPaidOnStripe

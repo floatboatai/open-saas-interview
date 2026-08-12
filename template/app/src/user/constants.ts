@@ -3,6 +3,7 @@ import {
   Gauge,
   KeyRound,
   LayoutDashboard,
+  Library,
   Settings,
   Shield,
 } from "lucide-react";
@@ -20,6 +21,13 @@ export const userMenuItems = [
     name: "Blog CMS",
     to: routes.BlogCmsPostsRoute.to,
     icon: FileText,
+    isAdminOnly: false,
+    isAuthRequired: true,
+  },
+  {
+    name: "Knowledge Base",
+    to: routes.BlogCmsKnowledgeRoute.to,
+    icon: Library,
     isAdminOnly: false,
     isAuthRequired: true,
   },

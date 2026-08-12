@@ -14,7 +14,7 @@ import {
 // The pure token-pricing math lives in ./pricing (unit-tested there); this file
 // wires it into the DB-touching guard steps.
 
-export type AiAgentName = "write" | "seo" | "review" | "proxy";
+export type AiAgentName = "write" | "seo" | "review" | "proxy" | "embed";
 
 // Re-export the pricing surface so existing call sites keep importing it from
 // ./aiGuard (the guard is the feature's single cost-control entry point).
@@ -79,37 +79,6 @@ export function currentWindowStart(
   windowMs: number = RATE_LIMIT_WINDOW_MS,
 ): Date {
   return new Date(Math.floor(now / windowMs) * windowMs);
-}
-
-/**
- * Exact RMB (¥) cost of a call from its token usage, using the three-tier table.
- * Input tokens split into cache-hit (cheap) and cache-miss (full price); the
- * cached count is clamped to [0, promptTokens] so a bogus provider value can't
- * make the bill go negative. Returns a Decimal for exact money arithmetic.
- */
-export function priceUsage(usage?: AiUsage): Prisma.Decimal {
-  if (!usage) return new Prisma.Decimal(0);
-  const prompt = Math.max(0, usage.promptTokens);
-  const cached = Math.min(Math.max(0, usage.cachedInputTokens ?? 0), prompt);
-  const missed = prompt - cached;
-  const output = Math.max(0, usage.completionTokens);
-  return new Prisma.Decimal(cached)
-    .mul(PRICE_PER_MTOK.inputCacheHit)
-    .add(new Prisma.Decimal(missed).mul(PRICE_PER_MTOK.inputCacheMiss))
-    .add(new Prisma.Decimal(output).mul(PRICE_PER_MTOK.output))
-    .div(MILLION);
-}
-
-/**
- * Worst-case cost we pre-authorize before a call. Since we don't know the token
- * count until the call finishes, we reserve the maximum: all input at the
- * cache-miss (full) rate plus the max output. Refunded down to actual at settle.
- */
-export function maxHold(max: MaxUsage): Prisma.Decimal {
-  return new Prisma.Decimal(max.promptTokens)
-    .mul(PRICE_PER_MTOK.inputCacheMiss)
-    .add(new Prisma.Decimal(max.completionTokens).mul(PRICE_PER_MTOK.output))
-    .div(MILLION);
 }
 
 function isUniqueViolation(e: unknown): boolean {
