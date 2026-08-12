@@ -69,6 +69,16 @@ export interface WithAiGuardArgs<T> {
   idempotencyKey?: string;
   /** Worst-case token usage for this call; sizes the pre-auth hold. */
   maxUsage?: MaxUsage;
+  /**
+   * Whether this call is charged to the user. Defaults to `true`. Set `false` for
+   * automated, non-user-initiated steps (e.g. the publish-workflow review): the
+   * call then skips the hourly rate-limit budget AND the wallet charge, but is
+   * still logged (with a ¥0 cost, keeping token counts for observability) and
+   * still idempotent. This keeps an internal quality gate from burning the
+   * user's quota/balance — and, in the async review path, from being rejected by
+   * the rate limit and silently rolling the post back out of PENDING_REVIEW.
+   */
+  metered?: boolean;
   /** Performs the actual AI call. Return the payload plus token usage. */
   run: () => Promise<AiRunResult<T>>;
 }
@@ -223,6 +233,9 @@ async function claimIdempotency(
 // --- Orchestrator ----------------------------------------------------------
 export async function withAiGuard<T>(args: WithAiGuardArgs<T>): Promise<T> {
   const { user, entities, agent, isSubscribed, idempotencyKey, run } = args;
+  const metered = args.metered ?? true;
+  // Only metered, non-subscriber calls actually move the wallet.
+  const charges = metered && !isSubscribed;
   const hold = maxHold(args.maxUsage ?? DEFAULT_MAX_USAGE);
 
   // 1) Idempotency: replay a completed duplicate without side effects.
@@ -238,13 +251,16 @@ export async function withAiGuard<T>(args: WithAiGuardArgs<T>): Promise<T> {
     }
   }
 
-  // 2) Rate limit.
-  await enforceRateLimit(entities, user.id);
+  // 2) Rate limit — skipped for unmetered internal calls (they don't consume the
+  //    user's hourly budget).
+  if (metered) {
+    await enforceRateLimit(entities, user.id);
+  }
 
   // 3) Pre-authorize the worst-case cost *before* the call so concurrent
   //    requests can't all run the (costly) AI on the same balance. Settled to
   //    the real cost on success, fully refunded on failure.
-  if (!isSubscribed) {
+  if (charges) {
     await authorizeHold(entities, user.id, hold);
   }
 
@@ -253,7 +269,7 @@ export async function withAiGuard<T>(args: WithAiGuardArgs<T>): Promise<T> {
   try {
     result = await run();
   } catch (e) {
-    if (!isSubscribed) await refundHold(entities, user.id, hold);
+    if (charges) await refundHold(entities, user.id, hold);
     if (idempotencyKey) {
       await entities.IdempotencyKey.delete({ where: { key: idempotencyKey } });
     }
@@ -261,9 +277,11 @@ export async function withAiGuard<T>(args: WithAiGuardArgs<T>): Promise<T> {
     throw e;
   }
 
-  // 5) Settle the hold to the real token cost and log it.
-  const cost = priceUsage(result.usage);
-  if (!isSubscribed) {
+  // 5) Settle the hold to the real token cost and log it. Unmetered calls are
+  //    logged at ¥0 (token counts preserved) so they show in the usage view
+  //    without ever touching the balance.
+  const cost = charges ? priceUsage(result.usage) : new Prisma.Decimal(0);
+  if (charges) {
     await settleHold(entities, user.id, hold, cost);
   }
   await logCall(entities, user.id, agent, result.usage, cost, "ok");

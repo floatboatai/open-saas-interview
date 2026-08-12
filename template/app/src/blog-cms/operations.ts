@@ -630,6 +630,13 @@ export const submitForReview: SubmitForReview<PostAiInput, PostDetail> = async (
         isSubscribed: isSubscribed(context.user!),
         idempotencyKey,
         maxUsage: DEFAULT_MAX_USAGE,
+        // Review is an automated publish-workflow gate, not a user-initiated
+        // generation: it must not consume the user's hourly call budget or AI
+        // balance. Leaving it metered also caused the visible bug — once the
+        // budget was spent on writes, the background review was rejected with a
+        // 429 and the catch below rolled the post straight back out of
+        // PENDING_REVIEW, so the "in review" state never showed.
+        metered: false,
         run: async () => {
           const { data: verdict, usage } = await runReviewAgent({
             title: post.title,
