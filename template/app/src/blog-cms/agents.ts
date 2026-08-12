@@ -29,6 +29,17 @@ const MODEL = env.OPENAI_MODEL ?? "gpt-4o-mini";
 // Bounds output length (and thus latency/cost). We use the newer
 // `max_completion_tokens` field so GPT-5-family / Azure deployments work too.
 const MAX_COMPLETION_TOKENS = 4096;
+// gpt-5 / o-series are reasoning models: their hidden reasoning tokens count
+// against max_completion_tokens AND dominate latency. Neither of these calls (a
+// checklist review, a format-constrained article) needs deep reasoning, so we
+// ask for a low effort. In testing this cut the review call from ~16s to ~7s,
+// keeping submit-for-review well under REQUEST_TIMEOUT_MS even for long
+// articles — heavy default reasoning on a long body could otherwise blow past
+// the 90s timeout (+1 retry) and surface as an indefinite "hang". Non-reasoning
+// models (e.g. gpt-4o-mini) reject the field, so we only send it when the model
+// name looks like a reasoner.
+const isReasoningModel = /^(gpt-5|o\d)/i.test(MODEL);
+const REASONING_EFFORT = "low" as const;
 
 // Providers report cached prompt tokens under different keys: OpenAI nests it as
 // `usage.prompt_tokens_details.cached_tokens`, DeepSeek exposes a flat
@@ -104,6 +115,7 @@ async function callStructured<T>(opts: {
     tool_choice: { type: "function", function: { name: opts.toolName } },
     temperature: 1,
     max_completion_tokens: MAX_COMPLETION_TOKENS,
+    reasoning_effort: isReasoningModel ? REASONING_EFFORT : undefined,
   });
 
   const raw = completion.choices[0].message.tool_calls?.find(
@@ -183,6 +195,7 @@ export async function streamWriteAgent(
       ],
       temperature: 1,
       max_completion_tokens: MAX_COMPLETION_TOKENS,
+      reasoning_effort: isReasoningModel ? REASONING_EFFORT : undefined,
       stream: true,
       stream_options: { include_usage: true },
     },
