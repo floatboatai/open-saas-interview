@@ -21,11 +21,18 @@ model User {
   subscriptionPlan          String?         // 'hobby', 'pro'
   datePaid                  DateTime?
   credits                   Int             @default(3)
+  // Blog CMS token-based AI wallet, in RMB (¥). Kept separate from `credits`
+  // (which the demo app / payments use as a call-count) so this feature owns
+  // its own money without touching the existing billing.
+  aiBalance                 Decimal         @default(1.00)
 
   gptResponses              GptResponse[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  author                    Author?
+  apiKeys                   ApiKey[]
+  knowledgeDocs             KnowledgeDoc[]
 }
 
 model GptResponse {
@@ -109,3 +116,168 @@ model ContactFormMessage {
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
 }
+
+//#region Blog CMS
+// Lifecycle of a post as it moves through the AI-assisted publishing pipeline.
+enum PostStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  PUBLISHED
+}
+
+// An authoring profile, one-to-one with a platform User. Kept separate from
+// User so posts reference stable author metadata (name/bio) independent of auth.
+model Author {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String          @unique
+
+  name                      String
+  bio                       String?
+  avatarUrl                 String?
+
+  posts                     Post[]
+}
+
+model Post {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  title                     String
+  slug                      String          @unique
+  excerpt                   String?
+  coverImage                String?         // absolute URL of the cover image (served via /api/blog-media)
+  body                      String          // markdown
+
+  status                    PostStatus      @default(DRAFT)
+  publishedAt               DateTime?
+
+  // SEO fields, filled by the SEO extraction agent / publish pipeline.
+  metaTitle                 String?
+  metaDescription           String?
+  keywords                  String?         // comma-separated
+  canonicalUrl              String?
+
+  author                    Author          @relation(fields: [authorId], references: [id])
+  authorId                  String
+
+  tags                      Tag[]           @relation("PostTags")
+  reviews                   Review[]
+}
+
+model Tag {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  name                      String          @unique
+  slug                      String          @unique
+
+  posts                     Post[]          @relation("PostTags")
+}
+
+// One automated review produced by the review agent. Kept as history so a post
+// can accumulate multiple review rounds (resubmit after fixing issues).
+model Review {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  post                      Post            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId                    String
+
+  passed                    Boolean
+  score                     Int             // 0-100
+  issues                    String          // JSON: [{ field, severity, message, suggestion }]
+  summary                   String
+}
+//#endregion
+
+//#region AI cost & abuse control
+// Fixed-window rate-limit counter. One row per (user, window); the count is
+// bumped with an atomic increment so concurrent calls can't bypass the limit.
+model RateLimit {
+  userId                    String
+  windowStart               DateTime
+  count                     Int             @default(0)
+
+  @@id([userId, windowStart])
+}
+
+// One log line per AI invocation: powers the usage/cost dashboard.
+model AiCallLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  userId                    String
+  agent                     String          // 'write' | 'seo' | 'review' | 'proxy' | 'embed'
+  promptTokens              Int             @default(0)
+  // Of `promptTokens`, how many were served from the prompt cache (billed at
+  // the much cheaper cache-hit rate). The rest are charged as cache-miss.
+  cachedInputTokens         Int             @default(0)
+  completionTokens          Int             @default(0)
+  // Actual money charged for this call, in RMB (¥). Decimal so the dashboard
+  // sums are exact and match the wallet debits.
+  cost                      Decimal         @default(0)
+  status                    String          // 'ok' | 'error'
+}
+
+// An OpenAI-compatible API key for the LLM gateway (/v1/chat/completions).
+// The full secret (`sk-...`) is shown ONCE at creation and never stored — we
+// keep only its sha256 `hash` (what we look up on) plus display-only fragments
+// (`prefix` + `last4`). Revoking flips `revoked` instead of deleting so the key
+// stays auditable in AiCallLog history.
+model ApiKey {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  name                      String          // human label, e.g. "prod server"
+  prefix                    String          // shown in UI, e.g. "sk-blogcms"
+  last4                     String          // last 4 chars, for disambiguation
+  hash                      String          @unique // sha256(secret)
+
+  lastUsedAt                DateTime?
+  revoked                   Boolean         @default(false)
+
+  @@index([userId])
+}
+
+// A source document in an author's RAG knowledge base. This row holds only the
+// metadata + a copy of the raw text; the actual embeddings live in the Qdrant
+// collection (one point per chunk, tagged with this row's id as `docId`). When
+// the write agent runs, relevant chunks are retrieved and injected into the
+// prompt so generated articles are grounded in the author's own material.
+model KnowledgeDoc {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  title                     String          // human label / citation source
+  source                    String          @default("text") // 'text' (paste) | 'upload'
+  content                   String          // the raw text that was embedded
+  charCount                 Int             @default(0)
+  chunkCount                Int             @default(0) // # of vectors stored in Qdrant
+
+  @@index([userId])
+}
+
+// De-duplicates mutating AI calls. The client sends a key per logical action;
+// the unique constraint guarantees "run once" even under retries/double-clicks.
+model IdempotencyKey {
+  key                       String          @id
+  userId                    String
+  action                    String          // 'generatePost' | 'submitForReview' | ...
+  result                    String?         // cached first result (JSON), replayed on duplicate
+  createdAt                 DateTime         @default(now())
+
+  @@unique([userId, action, key])
+}
+//#endregion

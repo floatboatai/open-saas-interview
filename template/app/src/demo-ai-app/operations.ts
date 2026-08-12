@@ -15,7 +15,7 @@ import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY, baseURL: env.OPENAI_BASE_URL });
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
@@ -250,7 +250,7 @@ async function generateScheduleWithGpt(
   }));
 
   const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: env.OPENAI_MODEL ?? "gpt-4o-mini",
     messages: [
       {
         role: "system",

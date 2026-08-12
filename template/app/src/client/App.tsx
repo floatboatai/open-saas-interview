@@ -5,8 +5,8 @@ import { Toaster } from "../client/components/ui/toaster";
 import "./Main.css";
 import { NavBar } from "./components/NavBar/NavBar";
 import {
+  blogNavigationItems,
   demoNavigationitems,
-  marketingNavigationItems,
 } from "./components/NavBar/constants";
 import { CookieConsentBanner } from "./components/cookie-consent/Banner";
 
@@ -23,9 +23,15 @@ export function App() {
     );
   }, [location]);
 
-  const navigationItems = isMarketingPage
-    ? marketingNavigationItems
-    : demoNavigationitems;
+  const isBlogPage = useMemo(() => {
+    return location.pathname.startsWith(routes.BlogIndexRoute.to);
+  }, [location]);
+
+  // Public marketing + blog pages share one trimmed header (Features + Blog) so
+  // the nav stays consistent between the landing page and the blog. In-app demo
+  // pages keep their own navigation.
+  const navigationItems =
+    isMarketingPage || isBlogPage ? blogNavigationItems : demoNavigationitems;
 
   const shouldDisplayAppNavBar = useMemo(() => {
     return (
