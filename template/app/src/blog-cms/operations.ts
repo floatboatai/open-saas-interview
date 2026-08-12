@@ -579,9 +579,18 @@ const postAiInputSchema = z.object({
 });
 type PostAiInput = z.infer<typeof postAiInputSchema>;
 
-// Submitting runs the review agent synchronously: DRAFT/REJECTED -> APPROVED or
-// REJECTED, recording a Review row for audit. PENDING_REVIEW is a transient UI
-// state (the awaiting spinner), not persisted, since review is inline.
+// Submitting moves DRAFT/REJECTED -> PENDING_REVIEW immediately and returns; the
+// AI review then runs OUT OF BAND and lands the post in APPROVED/REJECTED with a
+// Review row for audit. Review is a reasoning-model call over a whole article,
+// which can take many seconds — too long to hold a request open (a blocking call
+// surfaced to the client as a timeout / "hang"). Persisting PENDING_REVIEW lets
+// the editor show an "in review" state and poll for the verdict.
+//
+// The background task is fire-and-forget on this single server (at-most-once): a
+// multi-instance / crash-tolerant deployment would move it to a durable job
+// queue (Wasp Jobs / pg-boss) so an in-flight review survives a restart instead
+// of leaving the post stuck in PENDING_REVIEW. The DRAFT/REJECTED precondition
+// above doubles as a re-entry lock, so a double-click can't launch two reviews.
 export const submitForReview: SubmitForReview<PostAiInput, PostDetail> = async (
   rawArgs,
   context,
@@ -601,39 +610,62 @@ export const submitForReview: SubmitForReview<PostAiInput, PostDetail> = async (
     throw new HttpError(400, "Only draft or rejected posts can be submitted.");
   }
 
-  return withAiGuard<PostDetail>({
-    user: context.user,
-    entities: context.entities,
-    agent: "review",
-    isSubscribed: isSubscribed(context.user),
-    idempotencyKey,
-    maxUsage: DEFAULT_MAX_USAGE,
-    run: async () => {
-      const { data: verdict, usage } = await runReviewAgent({
-        title: post.title,
-        body: post.body,
-        metaTitle: post.metaTitle,
-        metaDescription: post.metaDescription,
-        keywords: post.keywords,
-      });
-      await context.entities.Review.create({
-        data: {
-          post: { connect: { id } },
-          passed: verdict.passed,
-          score: verdict.score,
-          issues: JSON.stringify(verdict.issues),
-          summary: verdict.summary,
-        },
-      });
-      const updated = await context.entities.Post.update({
-        where: { id },
-        data: {
-          status: verdict.passed ? PostStatus.APPROVED : PostStatus.REJECTED,
-        },
-        include: postDetailInclude,
-      });
-      return { data: updated, usage };
-    },
+  // Flip to PENDING_REVIEW and return right away.
+  const pending = await context.entities.Post.update({
+    where: { id },
+    data: { status: PostStatus.PENDING_REVIEW },
+    include: postDetailInclude,
   });
+
+  // Run the guarded review off the request path. On success the post lands in
+  // APPROVED/REJECTED with a Review row; on ANY failure (guard rejection or a
+  // model error) we roll it back to DRAFT so it stays editable and re-submittable
+  // — withAiGuard's own refund path returns the held credit.
+  void (async () => {
+    try {
+      await withAiGuard<PostDetail>({
+        user: context.user!,
+        entities: context.entities,
+        agent: "review",
+        isSubscribed: isSubscribed(context.user!),
+        idempotencyKey,
+        maxUsage: DEFAULT_MAX_USAGE,
+        run: async () => {
+          const { data: verdict, usage } = await runReviewAgent({
+            title: post.title,
+            body: post.body,
+            metaTitle: post.metaTitle,
+            metaDescription: post.metaDescription,
+            keywords: post.keywords,
+          });
+          await context.entities.Review.create({
+            data: {
+              post: { connect: { id } },
+              passed: verdict.passed,
+              score: verdict.score,
+              issues: JSON.stringify(verdict.issues),
+              summary: verdict.summary,
+            },
+          });
+          const updated = await context.entities.Post.update({
+            where: { id },
+            data: {
+              status: verdict.passed ? PostStatus.APPROVED : PostStatus.REJECTED,
+            },
+            include: postDetailInclude,
+          });
+          return { data: updated, usage };
+        },
+      });
+    } catch (err) {
+      console.error(`[submitForReview] background review failed for post ${id}:`, err);
+      await context.entities.Post.update({
+        where: { id },
+        data: { status: PostStatus.DRAFT },
+      }).catch(() => {});
+    }
+  })();
+
+  return pending;
 };
 //#endregion

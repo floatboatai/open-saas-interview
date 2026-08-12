@@ -98,6 +98,39 @@ export function PostEditorPage() {
     });
   }, [post]);
 
+  // The AI review runs in the background (submitForReview returns as soon as the
+  // post is PENDING_REVIEW). Poll until the status flips to its verdict.
+  useEffect(() => {
+    if (post?.status !== PostStatus.PENDING_REVIEW) return;
+    const timer = setInterval(() => void refetch(), 2500);
+    return () => clearInterval(timer);
+  }, [post?.status, refetch]);
+
+  // Announce the verdict once, when the status transitions out of PENDING_REVIEW.
+  const prevStatusRef = useRef<PostStatus | null>(null);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    const curr = post?.status ?? null;
+    if (prev === PostStatus.PENDING_REVIEW && curr && curr !== prev) {
+      const score = post?.reviews[0]?.score ?? "—";
+      if (curr === PostStatus.APPROVED) {
+        toast({ title: "✅ Approved", description: `Review score: ${score}/100` });
+      } else if (curr === PostStatus.REJECTED) {
+        toast({
+          title: "❌ Changes requested",
+          description: `Review score: ${score}/100`,
+        });
+      } else if (curr === PostStatus.DRAFT) {
+        toast({
+          title: "Review didn't complete",
+          description: "The post was returned to draft — please try again.",
+          variant: "destructive",
+        });
+      }
+    }
+    prevStatusRef.current = curr;
+  }, [post?.status, post?.reviews]);
+
   const handleError = (err: unknown) => {
     const statusCode =
       err && typeof err === "object" && "statusCode" in err
@@ -278,13 +311,17 @@ export function PostEditorPage() {
 
   const handleSubmitReview = () =>
     run("review", async () => {
-      const updated = await submitForReview({
+      // Kicks off a background review and returns immediately with the post now
+      // in PENDING_REVIEW; the polling effect above watches for the verdict.
+      await submitForReview({
         id: post.id,
         idempotencyKey: crypto.randomUUID(),
       });
+      await refetch();
       toast({
-        title: updated.status === "APPROVED" ? "✅ Approved" : "❌ Changes requested",
-        description: `Review score: ${updated.reviews[0]?.score ?? "—"}/100`,
+        title: "🕒 Submitted for review",
+        description:
+          "The AI is reviewing your post in the background — this takes a few seconds.",
       });
     });
 
@@ -366,6 +403,7 @@ export function PostEditorPage() {
     : [];
   const canSubmit =
     post.status === PostStatus.DRAFT || post.status === PostStatus.REJECTED;
+  const isReviewing = post.status === PostStatus.PENDING_REVIEW;
 
   return (
     <div className={EDITOR_SHELL}>
@@ -632,15 +670,21 @@ export function PostEditorPage() {
                 variant="outline"
                 className="w-full justify-start"
                 onClick={handleSubmitReview}
-                disabled={busy !== null || !canSubmit}
-                title={canSubmit ? undefined : "Only drafts can be submitted"}
+                disabled={busy !== null || !canSubmit || isReviewing}
+                title={
+                  isReviewing
+                    ? "Review in progress"
+                    : canSubmit
+                      ? undefined
+                      : "Only drafts can be submitted"
+                }
               >
-                {busy === "review" ? (
+                {busy === "review" || isReviewing ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
                   <Send className="mr-2 h-4 w-4" />
                 )}
-                Submit for review (AI)
+                {isReviewing ? "AI is reviewing…" : "Submit for review (AI)"}
               </Button>
               <Separator />
               {post.status === PostStatus.PUBLISHED ? (
