@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  htmlAnimations            HtmlAnimation[]
 }
 
 model GptResponse {
@@ -61,6 +62,18 @@ model File {
   name                      String
   type                      String
   s3Key                     String
+}
+
+model HtmlAnimation {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  prompt                    String
+  title                     String
+  html                      String
 }
 
 model DailyStats {
