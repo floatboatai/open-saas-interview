@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 
+# Runtime files
+.dev-server.log
+.dev-server.pid
+
 # macOS-specific files.
 .DS_Store
 
@@ -8,3 +12,12 @@ node_modules/
 # We also don't want to ship these ignore rules to the users.
 template/app/migrations
 template/app/package-lock.json
+.gstack/
+
+# Claude Code personal settings (local permissions, don't commit)
+.claude/settings.local.json
+.claude/worktrees/
+*.bak
+
+# Generated video artifacts (runtime output, not source)
+public/videos/

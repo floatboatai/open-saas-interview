@@ -26,6 +26,12 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+
+  // AI Content Platform relations
+  promptOptimizations       PromptOptimization[]
+  htmlAnimations            HtmlAnimation[]
+  animationToVideoTasks     AnimationToVideoTask[]
+  aiOperationLogs           AIOperationLog[]
 }
 
 model GptResponse {
@@ -108,4 +114,81 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+// ============================================================================
+// AI Content Platform Models
+// ============================================================================
+
+model PromptOptimization {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+
+  originalPrompt  String   @db.Text
+  optimizedPrompt String   @db.Text
+  scoreBefore     Int
+  scoreAfter      Int
+  suggestions     Json     // Array of optimization suggestions
+  iterations      Int      // Number of optimization rounds
+
+  createdAt       DateTime @default(now())
+}
+
+model HtmlAnimation {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+
+  prompt          String   @db.Text
+  optimizationId  String?  // Optional link to PromptOptimization
+  htmlCode        String   @db.Text
+  title           String
+  status          String   @default("completed") // completed, failed
+  errorMessage    String?  @db.Text
+
+  createdAt       DateTime @default(now())
+
+  // Relations
+  videoTasks      AnimationToVideoTask[]
+}
+
+model AnimationToVideoTask {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+
+  animationId     String
+  animation       HtmlAnimation @relation(fields: [animationId], references: [id])
+
+  status          String    @default("pending") // pending, processing, completed, failed
+  videoUrl        String?
+  videoFormat     String    @default("mp4") // mp4, webm
+  resolution      String    @default("720p") // 720p, 1080p
+  fps             Int       @default(30)
+  duration        Int       @default(5) // seconds
+
+  errorMessage    String?   @db.Text
+  retryCount      Int       @default(0)
+  maxRetries      Int       @default(3)
+
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+}
+
+model AIOperationLog {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+
+  operation       String   // prompt_optimize, animation_generate, video_convert
+  status          String   // success, failed
+  creditsUsed     Int      @default(0)
+  duration        Int      // milliseconds
+
+  errorMessage    String?  @db.Text
+  metadata        Json?    // Additional context
+
+  createdAt       DateTime @default(now())
 }

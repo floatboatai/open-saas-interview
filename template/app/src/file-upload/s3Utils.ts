@@ -13,10 +13,10 @@ import { env } from "wasp/server";
 import { MAX_FILE_SIZE_BYTES } from "./validation";
 
 export const s3Client = new S3Client({
-  region: env.AWS_S3_REGION,
+  region: env.AWS_S3_REGION || 'us-east-1',
   credentials: {
-    accessKeyId: env.AWS_S3_IAM_ACCESS_KEY,
-    secretAccessKey: env.AWS_S3_IAM_SECRET_KEY,
+    accessKeyId: env.AWS_S3_IAM_ACCESS_KEY || '',
+    secretAccessKey: env.AWS_S3_IAM_SECRET_KEY || '',
   },
 });
 

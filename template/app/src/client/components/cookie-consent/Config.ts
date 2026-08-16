@@ -29,8 +29,8 @@ export const getConfig = () => {
 
     guiOptions: {
       consentModal: {
-        layout: "box",
-        position: "bottom right",
+        layout: "bar",
+        position: "top",
         equalWeightButtons: true,
         flipButtons: false,
       },
@@ -61,7 +61,7 @@ export const getConfig = () => {
               try {
                 const GA_ANALYTICS_ID = import.meta.env
                   .REACT_APP_GOOGLE_ANALYTICS_ID;
-                if (!GA_ANALYTICS_ID.length) {
+                if (typeof GA_ANALYTICS_ID !== 'string' || !GA_ANALYTICS_ID.length) {
                   throw new Error("Google Analytics ID is missing");
                 }
                 window.dataLayer = window.dataLayer || [];
@@ -92,8 +92,24 @@ export const getConfig = () => {
     },
 
     language: {
-      default: "en",
+      default: "zh",
       translations: {
+        zh: {
+          consentModal: {
+            title: "我们使用 Cookie",
+            description:
+              "我们主要使用 Cookie 来分析数据以改善您的体验。接受即表示您同意我们使用这些 Cookie。您可以管理您的偏好设置或了解有关我们 Cookie 政策的更多信息。",
+            acceptAllBtn: "全部接受",
+            acceptNecessaryBtn: "全部拒绝",
+            footer: `
+            <a href="/privacy" target="_blank">隐私政策</a>
+            <a href="/terms" target="_blank">服务条款</a>
+                    `,
+          },
+          preferencesModal: {
+            sections: [],
+          },
+        },
         en: {
           consentModal: {
             title: "We use cookies",
@@ -104,8 +120,8 @@ export const getConfig = () => {
             // showPreferencesBtn: 'Manage Individual preferences', // (OPTIONAL) Activates the preferences modal
             // TODO: Add your own privacy policy and terms and conditions links below.
             footer: `
-            <a href="<your-url-here>" target="_blank">Privacy Policy</a>
-            <a href="<your-url-here>" target="_blank">Terms and Conditions</a>
+            <a href="/privacy" target="_blank">Privacy Policy</a>
+            <a href="/terms" target="_blank">Terms and Conditions</a>
                     `,
           },
           // The showPreferencesBtn activates this modal to manage individual preferences https://cookieconsent.orestbida.com/reference/configuration-reference.html#translation-preferencesmodal
