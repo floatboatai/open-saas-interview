@@ -8,11 +8,16 @@ import type {
   GenerateGptResponse,
   GetAllTasksByUser,
   GetGptResponses,
+  OptimizePrompt,
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
+import {
+  PromptOptimization,
+  promptOptimizationSchema,
+} from "./promptOptimizer";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
@@ -104,6 +109,60 @@ function isUserSubscribed(user: User) {
     user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
   );
 }
+
+const optimizePromptInputSchema = z.object({
+  prompt: z.string().nonempty(),
+});
+
+type OptimizePromptInput = z.infer<typeof optimizePromptInputSchema>;
+
+export const optimizePrompt: OptimizePrompt<
+  OptimizePromptInput,
+  PromptOptimization
+> = async (rawArgs, context) => {
+  if (!context.user) {
+    throw new HttpError(
+      401,
+      "Only authenticated users are allowed to perform this operation",
+    );
+  }
+
+  const { prompt } = ensureArgsSchemaOrThrowHttpError(
+    optimizePromptInputSchema,
+    rawArgs,
+  );
+
+  console.log("Calling open AI api");
+  const optimization = await optimizePromptWithGpt(prompt);
+  if (optimization === null) {
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  // We decrement the credits for users without an active subscription,
+  // following the same rules as the schedule generation.
+  if (!isUserSubscribed(context.user)) {
+    if (context.user.credits > 0) {
+      await context.entities.User.update({
+        where: { id: context.user.id },
+        data: {
+          credits: {
+            decrement: 1,
+          },
+        },
+      });
+    } else {
+      throw new HttpError(
+        402,
+        "User has no subscription and is out of credits",
+      );
+    }
+  }
+
+  return optimization;
+};
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),
@@ -289,5 +348,54 @@ async function generateScheduleWithGpt(
 
   return gptResponse !== undefined
     ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
+    : null;
+}
+
+async function optimizePromptWithGpt(
+  prompt: string,
+): Promise<PromptOptimization | null> {
+  const completion = await openAi.chat.completions.create({
+    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are an expert prompt engineer. Your job is to evaluate the user's prompt and rewrite it to make it more effective. " +
+          "Score the ORIGINAL prompt from 0 to 100 across the given dimensions, and estimate the score of the REWRITTEN prompt in optimizedScore. " +
+          "Provide actionable suggestions for improving the prompt. " +
+          "When rewriting, enrich the prompt with a clear role, specific instructions, output format and constraints " +
+          "while keeping the user's original intent. IMPORTANT: the rewritten prompt MUST be in the same language as the original prompt.",
+      },
+      {
+        role: "user",
+        content: prompt,
+      },
+    ],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "returnOptimizedPrompt",
+          description:
+            "returns the optimized prompt with scores and suggestions",
+          parameters: z.toJSONSchema(promptOptimizationSchema),
+        },
+      },
+    ],
+    tool_choice: {
+      type: "function",
+      function: {
+        name: "returnOptimizedPrompt",
+      },
+    },
+    temperature: 0.5,
+  });
+
+  const gptResponse = completion.choices[0].message.tool_calls?.find(
+    (call) => call.type === "function",
+  )?.function.arguments;
+
+  return gptResponse !== undefined
+    ? promptOptimizationSchema.parse(JSON.parse(gptResponse))
     : null;
 }

@@ -5,12 +5,20 @@ import {
   deleteTask,
   generateGptResponse,
   getAllTasksByUser,
+  optimizePrompt,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Loader2,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -22,9 +30,14 @@ import {
 import { Checkbox } from "../client/components/ui/checkbox";
 import { Input } from "../client/components/ui/input";
 import { Label } from "../client/components/ui/label";
+import { Progress } from "../client/components/ui/progress";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
+import type {
+  PromptOptimization,
+  PromptScoreDimension,
+} from "./promptOptimizer";
 import type {
   GeneratedSchedule,
   Task as ScheduleTask,
@@ -129,6 +142,11 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [optimization, setOptimization] = useState<PromptOptimization | null>(
+    null,
+  );
+  const [originalPrompt, setOriginalPrompt] = useState<string>("");
+  const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -144,6 +162,51 @@ function NewTaskForm({
     }
   };
 
+  const showAiErrorToast = (err: unknown) => {
+    const statusCode =
+      err && typeof err === "object" && "statusCode" in err
+        ? err.statusCode
+        : undefined;
+    if (statusCode === 402) {
+      toast({
+        title: "⚠️ You are out of credits!",
+        style: {
+          minWidth: "400px",
+        },
+        action: (
+          <ToastAction
+            altText="Go to pricing page to buy credits/subscription"
+            asChild
+          >
+            <Link to={routes.PricingPageRoute.to}>
+              Go to pricing page <ArrowRight className="ml-1 h-4 w-4" />
+            </Link>
+          </ToastAction>
+        ),
+      });
+    } else {
+      toast({
+        title: "Error",
+        description:
+          err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleOptimizePrompt = async () => {
+    try {
+      setIsOptimizing(true);
+      setOriginalPrompt(description);
+      const result = await optimizePrompt({ prompt: description });
+      setOptimization(result);
+    } catch (err) {
+      showAiErrorToast(err);
+    } finally {
+      setIsOptimizing(false);
+    }
+  };
+
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
@@ -154,35 +217,7 @@ function NewTaskForm({
         setResponse(response);
       }
     } catch (err) {
-      const statusCode =
-        err && typeof err === "object" && "statusCode" in err
-          ? err.statusCode
-          : undefined;
-      if (statusCode === 402) {
-        toast({
-          title: "⚠️ You are out of credits!",
-          style: {
-            minWidth: "400px",
-          },
-          action: (
-            <ToastAction
-              altText="Go to pricing page to buy credits/subscription"
-              asChild
-            >
-              <Link to={routes.PricingPageRoute.to}>
-                Go to pricing page <ArrowRight className="ml-1 h-4 w-4" />
-              </Link>
-            </ToastAction>
-          ),
-        });
-      } else {
-        toast({
-          title: "Error",
-          description:
-            err instanceof Error ? err.message : "Something went wrong",
-          variant: "destructive",
-        });
-      }
+      showAiErrorToast(err);
     } finally {
       setIsPlanGenerating(false);
     }
@@ -215,6 +250,37 @@ function NewTaskForm({
             Add Task
           </Button>
         </div>
+
+        {/* begin Prompt Optimizer */}
+        <Button
+          type="button"
+          onClick={handleOptimizePrompt}
+          disabled={!description || isOptimizing}
+          variant="outline"
+          size="default"
+          className="w-full"
+          data-testid="optimize-prompt-button"
+        >
+          {isOptimizing ? (
+            <>
+              <Loader2 className="mr-2 inline-block animate-spin" />
+              Optimizing...
+            </>
+          ) : (
+            <>
+              <Sparkles className="mr-2 h-4 w-4" />
+              Optimize Prompt
+            </>
+          )}
+        </Button>
+        {optimization && (
+          <OptimizationResult
+            optimization={optimization}
+            originalPrompt={originalPrompt}
+            onUseOptimized={() => setDescription(optimization.optimizedPrompt)}
+          />
+        )}
+        {/* end Prompt Optimizer */}
       </div>
 
       <div className="col-span-full space-y-10">
@@ -490,5 +556,160 @@ function TaskCardItem({ description, time }: TaskItem) {
         {formattedTime}
       </span>
     </li>
+  );
+}
+
+const scoreToColorClass = (score: number) => {
+  if (score >= 80) return "bg-success/10 border-success/20 text-success";
+  if (score >= 60) return "bg-warning/10 border-warning/20 text-warning";
+  return "bg-destructive/10 border-destructive/20 text-red-500";
+};
+
+function ScoreBadge({ score }: { score: number }) {
+  return (
+    <span
+      className={cn(
+        "rounded-md border-2 px-2 py-0.5 text-xs font-semibold",
+        scoreToColorClass(score),
+      )}
+      data-testid="optimization-score"
+    >
+      {score}/100
+    </span>
+  );
+}
+
+function PromptColumn({
+  title,
+  prompt,
+  score,
+  onCopy,
+  action,
+}: {
+  title: string;
+  prompt: string;
+  score: number;
+  onCopy: () => void;
+  action?: React.ReactNode;
+}) {
+  return (
+    <Card className="p-4">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center justify-between text-base">
+          <span>{title}</span>
+          <ScoreBadge score={score} />
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 pt-0">
+        <p className="text-muted-foreground max-h-48 overflow-y-auto whitespace-pre-wrap text-sm">
+          {prompt}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onCopy}
+            title="Copy prompt"
+          >
+            <Copy className="mr-1 h-3.5 w-3.5" />
+            Copy
+          </Button>
+          {action}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function OptimizationResult({
+  optimization,
+  originalPrompt,
+  onUseOptimized,
+}: {
+  optimization: PromptOptimization;
+  originalPrompt: string;
+  onUseOptimized: () => void;
+}) {
+  const handleCopy = async (text: string) => {
+    await navigator.clipboard.writeText(text);
+    toast({ title: "Copied to clipboard" });
+  };
+
+  return (
+    <div className="space-y-4" data-testid="optimization-result">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <PromptColumn
+          title="Original Prompt"
+          prompt={originalPrompt}
+          score={optimization.overallScore}
+          onCopy={() => handleCopy(originalPrompt)}
+        />
+        <PromptColumn
+          title="Optimized Prompt"
+          prompt={optimization.optimizedPrompt}
+          score={optimization.optimizedScore}
+          onCopy={() => handleCopy(optimization.optimizedPrompt)}
+          action={
+            <Button
+              type="button"
+              size="sm"
+              onClick={onUseOptimized}
+              data-testid="use-optimized-prompt-button"
+            >
+              <Check className="mr-1 h-3.5 w-3.5" />
+              Use Optimized Prompt
+            </Button>
+          }
+        />
+      </div>
+
+      <Card className="p-4">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Score Dimensions</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 pt-0">
+          {optimization.dimensions.map((dimension) => (
+            <DimensionRow key={dimension.name} dimension={dimension} />
+          ))}
+        </CardContent>
+      </Card>
+
+      {optimization.suggestions.length > 0 && (
+        <Card className="p-4">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Suggestions</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <ul className="list-disc space-y-1 pl-4">
+              {optimization.suggestions.map((suggestion) => (
+                <li key={suggestion} className="text-muted-foreground text-sm">
+                  {suggestion}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function DimensionRow({ dimension }: { dimension: PromptScoreDimension }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span className="text-foreground font-medium">{dimension.name}</span>
+        <span
+          className={cn("font-semibold", scoreToColorClass(dimension.score))}
+        >
+          {dimension.score}/100
+        </span>
+      </div>
+      <Progress value={dimension.score} />
+      <p className="text-muted-foreground text-xs italic">
+        {dimension.comment}
+      </p>
+    </div>
   );
 }
