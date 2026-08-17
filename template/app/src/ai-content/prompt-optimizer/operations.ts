@@ -286,7 +286,7 @@ Rules:
       // Try to extract the improved prompt - look for patterns like "improved prompt:" or just take the last substantial part
       const lines = reasoning.split('\n');
       // Find lines that look like an improved prompt (longer lines, not numbered suggestions)
-      const promptLines = lines.filter(line => line.trim().length > 20 && !line.trim().match(/^\d+[.)]/));
+      const promptLines = lines.filter((line: string) => line.trim().length > 20 && !line.trim().match(/^\d+[.)]/));
       if (promptLines.length > 0) {
         improvedPrompt = promptLines.join('\n').trim();
       } else {
