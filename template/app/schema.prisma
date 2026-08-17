@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiUsageLogs              AiUsageLog[]
 }
 
 model GptResponse {
@@ -108,4 +109,24 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AiUsageLog {
+  id             String        @id @default(uuid())
+  createdAt      DateTime      @default(now())
+
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String
+
+  operation      String
+  status         String
+  model          String?
+  requestHash    String
+  responseId     String?
+  errorCode      String?
+  errorMessage   String?
+  latencyMs      Int?
+
+  @@index([userId, operation, createdAt])
+  @@index([userId, requestHash, createdAt])
 }
