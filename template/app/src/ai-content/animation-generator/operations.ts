@@ -167,9 +167,38 @@ async function generateHtmlFromClaude(prompt: string): Promise<string> {
     new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout (60s)')), 60000))
     ]) as OpenAI.Chat.Completions.ChatCompletion;
 
+    // Log full response for debugging
+    console.log('[generateHtmlFromClaude] Full response:', JSON.stringify(response, null, 2).substring(0, 1000));
+
     // Extract text content from response (handle [redacted] reasoning models)
-    const choice = response.choices[0]?.message;
-    const htmlCode = (choice?.content || (choice as any)?.reasoning_content || '').trim();
+    const choice = response?.choices?.[0]?.message;
+    console.log('[generateHtmlFromClaude] choice object:', JSON.stringify(choice, null, 2));
+
+    // Try multiple possible content fields
+    let htmlCode = '';
+    if (choice?.content && typeof choice.content === 'string' && choice.content.trim()) {
+      htmlCode = choice.content.trim();
+    } else if ((choice as any)?.reasoning_content && typeof (choice as any).reasoning_content === 'string') {
+      // For reasoning models, extract HTML from reasoning_content
+      const reasoning = (choice as any).reasoning_content.trim();
+      console.log('[generateHtmlFromClaude] Using reasoning_content:', reasoning.substring(0, 300));
+      // Try to extract HTML code - look for <!DOCTYPE or <html tags
+      const htmlMatch = reasoning.match(/<!DOCTYPE[\s\S]*?<\/html>/i) ||
+                       reasoning.match(/<html[\s\S]*?<\/html>/i);
+      if (htmlMatch) {
+        htmlCode = htmlMatch[0];
+      } else {
+        htmlCode = reasoning;
+      }
+    }
+
+    console.log('[generateHtmlFromClaude] Extracted HTML code (first 300 chars):', htmlCode.substring(0, 300));
+
+    if (!htmlCode) {
+      // Log full response for debugging
+      console.error('[redacted] response:', JSON.stringify(response, null, 2).substring(0, 500));
+      throw new Error('AI returned empty response');
+    }
 
     // Strip markdown code fences if the model wraps the output in them
     const stripped = htmlCode

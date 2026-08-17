@@ -195,9 +195,26 @@ Always provide exactly 3 actionable suggestions.`,
     new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout (60s)')), 60000))
     ]) as OpenAI.Chat.Completions.ChatCompletion;
 
+    // Log full response for debugging
+    console.log('[getOptimizationSuggestions] Full response:', JSON.stringify(response, null, 2).substring(0, 1000));
+
     // Extract text content from response (handle [redacted] reasoning models)
-    const choice = response.choices[0]?.message;
-    const content = (choice?.content || (choice as any)?.reasoning_content || '').trim();
+    const choice = response?.choices?.[0]?.message;
+    console.log('[getOptimizationSuggestions] choice object:', JSON.stringify(choice, null, 2));
+
+    // Try multiple possible content fields
+    let content = '';
+    if (choice?.content && typeof choice.content === 'string' && choice.content.trim()) {
+      content = choice.content.trim();
+    } else if ((choice as any)?.reasoning_content && typeof (choice as any).reasoning_content === 'string') {
+      // For reasoning models, try to extract the final answer from reasoning_content
+      const reasoning = (choice as any).reasoning_content.trim();
+      console.log('[getOptimizationSuggestions] Using reasoning_content:', reasoning.substring(0, 200));
+      // Try to extract numbered suggestions from reasoning
+      content = reasoning;
+    }
+
+    console.log('[getOptimizationSuggestions] Extracted content:', content.substring(0, 300));
 
     // Parse numbered suggestions
     const suggestions = content
@@ -251,10 +268,33 @@ Rules:
     new Promise((_, reject) => setTimeout(() => reject(new Error('API timeout (60s)')), 60000))
     ]) as OpenAI.Chat.Completions.ChatCompletion;
 
+    // Log full response for debugging
+    console.log('[applySuggestions] Full response:', JSON.stringify(response, null, 2).substring(0, 1000));
+
     // Extract text content from response (handle [redacted] reasoning models)
     const choice = response.choices[0]?.message;
-    const improvedPrompt = (choice?.content || (choice as any)?.reasoning_content || '').trim();
+    console.log('[applySuggestions] choice object:', JSON.stringify(choice, null, 2));
 
+    // Try multiple possible content fields
+    let improvedPrompt = '';
+    if (choice?.content && typeof choice.content === 'string' && choice.content.trim()) {
+      improvedPrompt = choice.content.trim();
+    } else if ((choice as any)?.reasoning_content && typeof (choice as any).reasoning_content === 'string') {
+      // For reasoning models, extract the final answer from reasoning_content
+      const reasoning = (choice as any).reasoning_content.trim();
+      console.log('[applySuggestions] Using reasoning_content:', reasoning.substring(0, 300));
+      // Try to extract the improved prompt - look for patterns like "improved prompt:" or just take the last substantial part
+      const lines = reasoning.split('\n');
+      // Find lines that look like an improved prompt (longer lines, not numbered suggestions)
+      const promptLines = lines.filter(line => line.trim().length > 20 && !line.trim().match(/^\d+[.)]/));
+      if (promptLines.length > 0) {
+        improvedPrompt = promptLines.join('\n').trim();
+      } else {
+        improvedPrompt = reasoning;
+      }
+    }
+
+    console.log('[applySuggestions] Extracted improved prompt:', improvedPrompt.substring(0, 300));
     return improvedPrompt || prompt;
 
   } catch (error) {
