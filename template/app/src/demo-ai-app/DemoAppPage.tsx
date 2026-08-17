@@ -1,16 +1,24 @@
-import { type Task } from "wasp/entities";
+﻿import { type AiUsageLog, type Task } from "wasp/entities";
 
+import { useAuth } from "wasp/client/auth";
 import {
   createTask,
   deleteTask,
   generateGptResponse,
   getAllTasksByUser,
+  getRecentAiUsageLogs,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
-import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  Loader2,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -130,8 +138,11 @@ function NewTaskForm({
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
 
+  const { data: user } = useAuth();
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+  const { data: aiUsageLogs, refetch: refetchAiUsageLogs } =
+    useQuery(getRecentAiUsageLogs);
 
   const handleSubmit = async () => {
     try {
@@ -153,6 +164,7 @@ function NewTaskForm({
       if (response) {
         setResponse(response);
       }
+      await refetchAiUsageLogs();
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
@@ -160,7 +172,7 @@ function NewTaskForm({
           : undefined;
       if (statusCode === 402) {
         toast({
-          title: "⚠️ You are out of credits!",
+          title: "You are out of credits",
           style: {
             minWidth: "400px",
           },
@@ -175,6 +187,18 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 429) {
+        toast({
+          title: "AI rate limit reached",
+          description:
+            "Please wait a minute before generating another schedule.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "Duplicate request blocked",
+          description: "This same schedule was already generated recently.",
+        });
       } else {
         toast({
           title: "Error",
@@ -184,6 +208,7 @@ function NewTaskForm({
         });
       }
     } finally {
+      await refetchAiUsageLogs();
       setIsPlanGenerating(false);
     }
   };
@@ -216,6 +241,11 @@ function NewTaskForm({
           </Button>
         </div>
       </div>
+
+      <AiUsagePanel
+        userCredits={user?.credits ?? null}
+        logs={aiUsageLogs ?? []}
+      />
 
       <div className="col-span-full space-y-10">
         {isTasksLoading && (
@@ -287,6 +317,115 @@ function NewTaskForm({
           <Schedule schedule={response} />
         </div>
       )}
+    </div>
+  );
+}
+type AiUsagePanelProps = {
+  userCredits: number | null;
+  logs: AiUsageLog[];
+};
+
+function AiUsagePanel({ userCredits, logs }: AiUsagePanelProps) {
+  const latestLogs = logs.slice(0, 5);
+  const successfulCalls = logs.filter((log) => log.status === "SUCCESS").length;
+  const rejectedCalls = logs.filter((log) => log.status === "REJECTED").length;
+
+  return (
+    <Card className="border-primary/15 bg-primary/5 overflow-hidden">
+      <CardContent className="space-y-4 p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex gap-3">
+            <div className="bg-primary/10 text-primary flex h-10 w-10 items-center justify-center rounded-full">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-foreground text-sm font-semibold">
+                AI usage protection is active
+              </h3>
+              <p className="text-muted-foreground mt-1 text-sm leading-6">
+                Requests are checked for credits, duplicate submissions, rate
+                limits, and logged for auditability before OpenAI cost is spent.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center sm:min-w-72">
+            <UsageMetric label="Credits" value={userCredits ?? "—"} />
+            <UsageMetric label="Success" value={successfulCalls} />
+            <UsageMetric label="Rejected" value={rejectedCalls} />
+          </div>
+        </div>
+
+        <div className="border-border/70 bg-background/70 rounded-lg border p-3">
+          <div className="text-muted-foreground mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide">
+            <Activity className="h-4 w-4" />
+            Recent AI activity
+          </div>
+          {latestLogs.length > 0 ? (
+            <div className="space-y-2">
+              {latestLogs.map((log) => (
+                <AiUsageLogRow key={log.id} log={log} />
+              ))}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              No AI calls yet. Generate a schedule to see audit logs here.
+            </p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function UsageMetric({
+  label,
+  value,
+}: {
+  label: string;
+  value: React.ReactNode;
+}) {
+  return (
+    <div className="border-border/70 bg-background/80 rounded-lg border px-3 py-2">
+      <div className="text-foreground text-lg font-semibold">{value}</div>
+      <div className="text-muted-foreground text-xs">{label}</div>
+    </div>
+  );
+}
+
+function AiUsageLogRow({ log }: { log: AiUsageLog }) {
+  const statusClassName =
+    log.status === "SUCCESS"
+      ? "border-success/30 bg-success/10 text-success"
+      : log.status === "REJECTED"
+        ? "border-warning/30 bg-warning/10 text-warning"
+        : "border-destructive/30 bg-destructive/10 text-destructive";
+
+  return (
+    <div className="border-border/60 bg-background/80 flex flex-col gap-2 rounded-md border px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-xs font-medium",
+              statusClassName,
+            )}
+          >
+            {log.status.toLowerCase()}
+          </span>
+          <span className="text-foreground text-sm font-medium">
+            {log.operation}
+          </span>
+        </div>
+        {log.errorCode && (
+          <p className="text-muted-foreground mt-1 truncate text-xs">
+            {log.errorCode}: {log.errorMessage ?? "Request blocked"}
+          </p>
+        )}
+      </div>
+      <div className="text-muted-foreground shrink-0 text-xs">
+        {log.latencyMs ? `${log.latencyMs}ms · ` : ""}
+        {new Date(log.createdAt).toLocaleTimeString()}
+      </div>
     </div>
   );
 }

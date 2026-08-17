@@ -2,6 +2,7 @@ import { type App } from "@wasp.sh/spec";
 
 export const head: App["head"] = [
   "<link rel='icon' href='/favicon.ico' />",
+  "<meta name='google' content='notranslate' />",
 
   "<meta name='description' content='Your apps main description and features.' />",
   "<meta name='author' content='Your (App) Name' />",

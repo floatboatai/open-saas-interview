@@ -1,6 +1,4 @@
-import type { PrismaPromise } from "@prisma/client";
-import OpenAI from "openai";
-import type { GptResponse, Task, User } from "wasp/entities";
+import type { AiUsageLog, GptResponse, Task } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
@@ -8,18 +6,41 @@ import type {
   GenerateGptResponse,
   GetAllTasksByUser,
   GetGptResponses,
+  GetRecentAiUsageLogs,
   UpdateTask,
 } from "wasp/server/operations";
 import * as z from "zod";
-import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
+import {
+  AI_MODEL_GENERATE_SCHEDULE,
+  AI_OPERATION_GENERATE_SCHEDULE,
+  assertAiUsageAllowed,
+  buildGenerateScheduleRequestHash,
+  getErrorMessage,
+  isUserSubscribed,
+  logAiUsage,
+} from "./aiUsage";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+type OpenAiToolCall = {
+  type: "function";
+  function: {
+    name: string;
+    arguments: string;
+  };
+};
+
+type OpenAiChatCompletionResponse = {
+  choices: Array<{
+    message: {
+      tool_calls?: OpenAiToolCall[];
+    };
+  }>;
+};
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
-  hours: z.number(),
+  hours: z.number().min(1).max(24),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -47,44 +68,43 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
-    throw new HttpError(
-      500,
-      "Encountered a problem in communication with OpenAI",
-    );
-  }
-
-  const createResponse = context.entities.GptResponse.create({
-    data: {
-      user: { connect: { id: context.user.id } },
-      content: JSON.stringify(generatedSchedule),
-    },
+  const requestHash = buildGenerateScheduleRequestHash({
+    userId: context.user.id,
+    hours,
+    tasks,
   });
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
+  await assertAiUsageAllowed({
+    context,
+    user: context.user,
+    operation: AI_OPERATION_GENERATE_SCHEDULE,
+    requestHash,
+  });
 
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
+  const shouldChargeCredit = !isUserSubscribed(context.user);
+  if (shouldChargeCredit) {
+    const creditReservation = await prisma.user.updateMany({
+      where: {
+        id: context.user.id,
+        credits: { gt: 0 },
+      },
+      data: {
+        credits: {
+          decrement: 1,
         },
+      },
+    });
+
+    if (creditReservation.count !== 1) {
+      await logAiUsage({
+        context,
+        userId: context.user.id,
+        operation: AI_OPERATION_GENERATE_SCHEDULE,
+        requestHash,
+        status: "REJECTED",
+        errorCode: "OUT_OF_CREDITS",
+        errorMessage: "User has no subscription and is out of credits",
       });
-      transactions.push(decrementCredit);
-    } else {
       throw new HttpError(
         402,
         "User has no subscription and is out of credits",
@@ -92,18 +112,86 @@ export const generateGptResponse: GenerateGptResponse<
     }
   }
 
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
+  const startedAt = Date.now();
 
-  return generatedSchedule;
+  try {
+    console.log("Calling open AI api");
+    const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
+    const latencyMs = Date.now() - startedAt;
+
+    if (generatedSchedule === null) {
+      await logAiUsage({
+        context,
+        userId: context.user.id,
+        operation: AI_OPERATION_GENERATE_SCHEDULE,
+        requestHash,
+        status: "FAILED",
+        model: AI_MODEL_GENERATE_SCHEDULE,
+        errorCode: "EMPTY_AI_RESPONSE",
+        errorMessage: "OpenAI returned no tool-call payload",
+        latencyMs,
+      });
+
+      throw new HttpError(
+        500,
+        "Encountered a problem in communication with OpenAI",
+      );
+    }
+
+    console.log("Saving generated response");
+    const savedResponse = await context.entities.GptResponse.create({
+      data: {
+        user: { connect: { id: context.user.id } },
+        content: JSON.stringify(generatedSchedule),
+      },
+    });
+
+    await logAiUsage({
+      context,
+      userId: context.user.id,
+      operation: AI_OPERATION_GENERATE_SCHEDULE,
+      requestHash,
+      status: "SUCCESS",
+      model: AI_MODEL_GENERATE_SCHEDULE,
+      responseId: savedResponse.id,
+      latencyMs,
+    });
+
+    return generatedSchedule;
+  } catch (error) {
+    if (shouldChargeCredit) {
+      await prisma.user.update({
+        where: { id: context.user.id },
+        data: {
+          credits: {
+            increment: 1,
+          },
+        },
+      });
+    }
+
+    if (error instanceof HttpError) {
+      throw error;
+    }
+
+    await logAiUsage({
+      context,
+      userId: context.user.id,
+      operation: AI_OPERATION_GENERATE_SCHEDULE,
+      requestHash,
+      status: "FAILED",
+      model: AI_MODEL_GENERATE_SCHEDULE,
+      errorCode: "AI_OPERATION_FAILED",
+      errorMessage: getErrorMessage(error),
+      latencyMs: Date.now() - startedAt,
+    });
+
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
 };
-
-function isUserSubscribed(user: User) {
-  return (
-    user.subscriptionStatus === SubscriptionStatus.Active ||
-    user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
-  );
-}
 
 const createTaskInputSchema = z.object({
   description: z.string().nonempty(),
@@ -220,6 +308,27 @@ export const getGptResponses: GetGptResponses<void, GptResponse[]> = async (
   });
 };
 
+export const getRecentAiUsageLogs: GetRecentAiUsageLogs<
+  void,
+  AiUsageLog[]
+> = async (_args, context) => {
+  if (!context.user) {
+    throw new HttpError(401);
+  }
+
+  return context.entities.AiUsageLog.findMany({
+    where: {
+      user: {
+        id: context.user.id,
+      },
+    },
+    orderBy: {
+      createdAt: "desc",
+    },
+    take: 8,
+  });
+};
+
 export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
   _args,
   context,
@@ -249,8 +358,8 @@ async function generateScheduleWithGpt(
     time,
   }));
 
-  const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+  const completion = await createChatCompletion({
+    model: AI_MODEL_GENERATE_SCHEDULE,
     messages: [
       {
         role: "system",
@@ -290,4 +399,28 @@ async function generateScheduleWithGpt(
   return gptResponse !== undefined
     ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
     : null;
+}
+async function createChatCompletion(
+  body: Record<string, unknown>,
+): Promise<OpenAiChatCompletionResponse> {
+  const response = await fetch(
+    `${env.OPENAI_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(
+      `OpenAI-compatible provider returned ${response.status}: ${errorBody}`,
+    );
+  }
+
+  return (await response.json()) as OpenAiChatCompletionResponse;
 }
