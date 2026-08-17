@@ -3,12 +3,12 @@ import { type Task } from "wasp/entities";
 import {
   createTask,
   deleteTask,
-  generateGptResponse,
   getAllTasksByUser,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
+import { api } from "wasp/client/api";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -147,20 +147,25 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
-      const response = await generateGptResponse({
-        hours: todaysHours,
-      });
+      const response = await api
+        .post("/ai/generate-schedule", {
+          json: { hours: todaysHours, requestId: crypto.randomUUID() },
+        })
+        .json<GeneratedSchedule>();
       if (response) {
         setResponse(response);
       }
     } catch (err) {
       const statusCode =
-        err && typeof err === "object" && "statusCode" in err
-          ? err.statusCode
+        err &&
+        typeof err === "object" &&
+        "response" in err &&
+        err.response instanceof Response
+          ? err.response.status
           : undefined;
-      if (statusCode === 402) {
+      if (statusCode === 429) {
         toast({
-          title: "⚠️ You are out of credits!",
+          title: "AI 配额已用完或请求过于频繁",
           style: {
             minWidth: "400px",
           },

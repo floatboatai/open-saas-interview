@@ -26,6 +26,25 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiCallLogs                AiCallLog[]
+}
+
+model AiCallLog {
+  id                        String          @id @default(uuid())
+  user                      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                    String
+  requestId                 String
+  action                    String
+  input                     String          @db.Text
+  output                    String          @db.Text
+  cost                      Decimal         @default(0) @db.Decimal(12, 6)
+  ip                        String?
+  userAgent                 String?         @db.Text
+  createdAt                 DateTime        @default(now())
+
+  @@unique([userId, requestId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model GptResponse {
