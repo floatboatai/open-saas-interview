@@ -1,5 +1,6 @@
 ---
 title: How I Built & Grew CoverLetterGPT to 5,000 Users and $200 MRR
+description: How a self-taught developer turned a weekend GPT side-project into an open-source SaaS with 5,000 users and $200 in monthly recurring revenue.
 date: 2023-11-21
 tags: ["indiehacker", "saas", "sideproject"] 
 subtitle: A guide to building a profitable, open-source side-project
