@@ -4,13 +4,16 @@
   "type": "module",
   "scripts": {
     "astro": "astro",
-    "build": "astro check && astro build",
+    "build": "astro check && astro build && npm run seo:audit",
     "dev": "astro dev",
     "preview": "astro preview",
+    "seo:audit": "node ./scripts/seo-audit.mjs",
+    "seo:notify": "node ./scripts/notify-indexnow.mjs",
     "start": "astro dev"
   },
   "dependencies": {
     "@astrojs/check": "^0.9.4",
+    "@astrojs/sitemap": "^3.2.1",
     "@astrojs/starlight": "^0.29.2",
     "@astrojs/starlight-tailwind": "^2.0.3",
     "@astrojs/tailwind": "^5.1.2",
@@ -18,5 +21,8 @@
     "sharp": "^0.32.5",
     "starlight-blog": "^0.15.0",
     "typescript": "^5.4.5"
+  },
+  "devDependencies": {
+    "front-matter": "^4.0.2"
   }
 }

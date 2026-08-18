@@ -1,14 +1,51 @@
+import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import starlightBlog from "starlight-blog";
 
 import tailwind from "@astrojs/tailwind";
+import { isAggregationPath, resolveSiteUrl } from "./src/seo/constants.mjs";
+import { buildPostIndex } from "./src/seo/posts.mjs";
+
+// Frontmatter is read once at config load and reused for every sitemap entry.
+const postIndex = buildPostIndex();
 
 // https://astro.build/config
 export default defineConfig({
-  site: "https://your-site.com",
+  site: resolveSiteUrl(),
   trailingSlash: "always",
   integrations: [
+    // Declared explicitly so Starlight skips its own (unconfigurable) sitemap
+    // integration and we can drive `lastmod` and filtering from frontmatter.
+    sitemap({
+      filter: (page) => {
+        const { pathname } = new URL(page);
+        // Aggregation pages stay crawlable but out of the sitemap: they are
+        // duplicate-ish listings and would dilute the crawl budget.
+        if (isAggregationPath(pathname)) return false;
+        const post = postIndex.get(pathname);
+        // Drafts are already absent from production builds; the check also
+        // covers `astro build --mode development` and keeps the rule explicit.
+        return !post || (!post.draft && !post.noindex);
+      },
+      serialize: (item) => {
+        const { pathname } = new URL(item.url);
+        const post = postIndex.get(pathname);
+        if (post) {
+          return {
+            ...item,
+            lastmod: post.lastModified.toISOString(),
+            changefreq: "monthly",
+            priority: 0.8,
+          };
+        }
+        return {
+          ...item,
+          changefreq: pathname === "/" ? "weekly" : "monthly",
+          priority: pathname === "/" ? 1.0 : 0.5,
+        };
+      },
+    }),
     starlight({
       title: "Your SaaS",
       customCss: ["./src/styles/tailwind.css"],
