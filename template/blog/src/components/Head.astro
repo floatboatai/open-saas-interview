@@ -1,0 +1,202 @@
+---
+/**
+ * Extends Starlight's `<Head>` with everything the SEO pipeline derives from a
+ * post's frontmatter: social cards, robots directives and JSON-LD.
+ *
+ * Extra tags are appended to `entry.data.head` and handed back to Starlight's
+ * own Head component instead of being rendered next to it. That way they go
+ * through Starlight's `mergeHead()`, which de-duplicates by `name`/`property`,
+ * so overriding an upstream tag (e.g. the malformed `twitter:site`) replaces it
+ * rather than emitting a second, conflicting one.
+ */
+import Default from "@astrojs/starlight/components/Head.astro";
+import type { Props } from "@astrojs/starlight/props";
+import config from "virtual:starlight/user-config";
+import {
+  isBlogPostPath,
+  isIndexable,
+  PUBLISHER_LOGO_PATH,
+} from "../seo/constants.mjs";
+import { deriveListingDescription } from "../seo/descriptions";
+import { getSiteIdentity, getTwitterHandle } from "../seo/site";
+import {
+  buildBlogPosting,
+  buildBreadcrumbs,
+  buildGraph,
+  buildOrganization,
+  buildWebSite,
+  type StructuredDataAuthor,
+} from "../seo/structuredData";
+import {
+  BANNER_PATH,
+  checkBannerImageExists,
+  DEFAULT_BANNER_IMAGE,
+  getBannerImageFilename,
+} from "./imagePaths";
+
+/** Frontmatter fields added by `src/content/config.ts` on top of Starlight's schema. */
+type SeoFrontmatter = {
+  description?: string;
+  draft?: boolean;
+  noindex?: boolean;
+  canonicalUrl?: string;
+  updatedDate?: Date;
+  date?: Date;
+  tags?: string[];
+  authors?: unknown;
+};
+
+const { entry, siteTitle } = Astro.props;
+const data = entry.data as typeof entry.data & SeoFrontmatter;
+
+const site = Astro.site;
+const pathname = Astro.url.pathname;
+const isPost = isBlogPostPath(pathname);
+
+const bannerImageFileName = getBannerImageFilename({ path: entry.id });
+const bannerImage = checkBannerImageExists({ bannerImageFileName })
+  ? bannerImageFileName
+  : DEFAULT_BANNER_IMAGE;
+const ogImageUrl = site
+  ? new URL(`${BANNER_PATH}/${bannerImage}`, site).href
+  : `${BANNER_PATH}/${bannerImage}`;
+
+/** `canonicalUrl` lets a syndicated post point back at the original publication. */
+const canonicalUrl =
+  data.canonicalUrl ?? (site ? new URL(pathname, site).href : undefined);
+
+const shouldNoindex = !isIndexable(process.env) || data.draft || data.noindex;
+
+type HeadTag = NonNullable<typeof data.head>[number];
+
+/** Starlight's head entries always carry a `content` field, empty for void tags. */
+const tag = (
+  name: HeadTag["tag"],
+  attrs: HeadTag["attrs"],
+  content = "",
+): HeadTag => ({ tag: name, attrs, content });
+
+/**
+ * Listing pages have no frontmatter, so Starlight would give them all the
+ * site-wide description. Deriving one per page keeps descriptions unique.
+ */
+const listingDescription = data.description
+  ? undefined
+  : deriveListingDescription(pathname, siteTitle);
+
+const extraHead: HeadTag[] = [
+  tag("meta", { property: "og:image", content: ogImageUrl }),
+  tag("meta", { property: "og:image:width", content: "1200" }),
+  tag("meta", { property: "og:image:height", content: "630" }),
+  tag("meta", { property: "og:image:alt", content: data.title }),
+  tag("meta", { name: "twitter:image", content: ogImageUrl }),
+  tag("meta", { property: "og:type", content: isPost ? "article" : "website" }),
+];
+
+if (listingDescription) {
+  extraHead.push(
+    tag("meta", { name: "description", content: listingDescription }),
+    tag("meta", { property: "og:description", content: listingDescription }),
+  );
+}
+
+if (canonicalUrl) {
+  extraHead.push(tag("link", { rel: "canonical", href: canonicalUrl }));
+}
+
+const twitterHandle = getTwitterHandle(config);
+if (twitterHandle) {
+  extraHead.push(tag("meta", { name: "twitter:site", content: twitterHandle }));
+}
+
+if (shouldNoindex) {
+  extraHead.push(tag("meta", { name: "robots", content: "noindex, nofollow" }));
+}
+
+const authors = normalizeAuthors(data.authors);
+
+if (isPost) {
+  if (data.date) {
+    extraHead.push(
+      tag("meta", {
+        property: "article:published_time",
+        content: data.date.toISOString(),
+      }),
+    );
+  }
+  const modified = data.updatedDate ?? data.date;
+  if (modified) {
+    extraHead.push(
+      tag("meta", {
+        property: "article:modified_time",
+        content: modified.toISOString(),
+      }),
+    );
+  }
+  for (const author of authors) {
+    extraHead.push(
+      tag("meta", { property: "article:author", content: author.name }),
+    );
+  }
+  // `article:tag` is repeatable, so these are appended rather than merged.
+  for (const postTag of data.tags ?? []) {
+    extraHead.push(tag("meta", { property: "article:tag", content: postTag }));
+  }
+}
+
+// Structured data is only emitted for indexable pages: telling a crawler to
+// ignore a page and then handing it rich-result markup is contradictory.
+if (site && !shouldNoindex) {
+  const identity = getSiteIdentity({
+    siteTitle,
+    siteUrl: site,
+    config,
+    logoUrl: new URL(PUBLISHER_LOGO_PATH, site).href,
+  });
+  const nodes = [buildOrganization(identity), buildWebSite(identity)];
+
+  if (isPost && canonicalUrl) {
+    nodes.push(
+      buildBlogPosting({
+        title: data.title,
+        description: data.description,
+        url: canonicalUrl,
+        imageUrl: ogImageUrl,
+        publishedAt: data.date,
+        updatedAt: data.updatedDate,
+        authors,
+        tags: data.tags,
+        site: identity,
+      }),
+      buildBreadcrumbs({ url: canonicalUrl, title: data.title, site: identity }),
+    );
+  }
+
+  extraHead.push(
+    tag("script", { type: "application/ld+json" }, buildGraph(nodes)),
+  );
+}
+
+/**
+ * Authors may be a name, an author object, or a list of either
+ * (see `starlight-blog`'s schema). Normalise to `{ name, url }`.
+ */
+function normalizeAuthors(value: unknown): StructuredDataAuthor[] {
+  const list = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  return list.flatMap((author): StructuredDataAuthor[] => {
+    if (typeof author === "string") return [{ name: author }];
+    if (author && typeof author === "object" && "name" in author) {
+      const { name, url } = author as { name: string; url?: string };
+      return [{ name, url }];
+    }
+    return [];
+  });
+}
+
+const props: Props = {
+  ...Astro.props,
+  entry: { ...entry, data: { ...data, head: [...(data.head ?? []), ...extraHead] } },
+};
+---
+
+<Default {...props}><slot /></Default>
