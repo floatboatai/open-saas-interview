@@ -38,6 +38,10 @@ export function App() {
     return location.pathname.startsWith(routes.AdminRoute.to);
   }, [location]);
 
+  const isAnimationStudio = useMemo(() => {
+    return location.pathname.startsWith(routes.AnimationStudioRoute.to);
+  }, [location]);
+
   useEffect(() => {
     if (location.hash) {
       const id = location.hash.replace("#", "");
@@ -51,7 +55,9 @@ export function App() {
   return (
     <>
       <div className="bg-background text-foreground min-h-screen">
-        {isAdminDashboard ? (
+        {isAnimationStudio ? (
+          <Outlet />
+        ) : isAdminDashboard ? (
           <Outlet />
         ) : (
           <>

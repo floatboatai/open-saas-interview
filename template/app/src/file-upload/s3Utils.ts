@@ -2,12 +2,14 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  PutObjectCommand,
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
+import { createReadStream } from "fs";
 import * as path from "path";
 import { env } from "wasp/server";
 import { MAX_FILE_SIZE_BYTES } from "./validation";
@@ -64,6 +66,25 @@ export const deleteFileFromS3 = async ({ s3Key }: { s3Key: string }) => {
     Bucket: env.AWS_S3_FILES_BUCKET,
     Key: s3Key,
   });
+  await s3Client.send(command);
+};
+
+export const uploadFileToS3 = async ({
+  s3Key,
+  filePath,
+  contentType,
+}: {
+  s3Key: string;
+  filePath: string;
+  contentType: string;
+}) => {
+  const command = new PutObjectCommand({
+    Bucket: env.AWS_S3_FILES_BUCKET,
+    Key: s3Key,
+    Body: createReadStream(filePath),
+    ContentType: contentType,
+  });
+
   await s3Client.send(command);
 };
 

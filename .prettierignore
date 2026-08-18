@@ -1,6 +1,8 @@
 # Build outputs.
 .wasp/
 dist/
+.local-bin/
+.playwright-cli/
 
 # Open SaaS app diff folder.
 app_diff/
