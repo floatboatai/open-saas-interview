@@ -198,9 +198,7 @@ export const generateHtmlAnimation: GenerateHtmlAnimation<
         loop: args.loop,
         width: canvas.width,
         height: canvas.height,
-        bodyHtml: "",
-        css: "",
-        javascript: "",
+        documentHtml: "",
         accessibilityNotes: "",
         modelProvider: "pending",
         modelName: "pending",
@@ -242,11 +240,7 @@ export const generateHtmlAnimation: GenerateHtmlAnimation<
     });
 
     // Building the document runs the security and size checks before persistence.
-    buildSafeAnimationDocument(result, {
-      width: canvas.width,
-      height: canvas.height,
-      durationSeconds: args.durationSeconds,
-    });
+    buildSafeAnimationDocument(result);
 
     const savedAnimation = await context.entities.HtmlAnimation.update({
       where: { id: animation.id },
@@ -255,9 +249,7 @@ export const generateHtmlAnimation: GenerateHtmlAnimation<
         motionBrief: result.motionBrief,
         title: result.title,
         summary: result.summary,
-        bodyHtml: result.bodyHtml,
-        css: result.css,
-        javascript: result.javascript,
+        documentHtml: result.documentHtml,
         accessibilityNotes: result.accessibilityNotes,
         modelProvider: result.provider,
         modelName: result.model,
@@ -721,9 +713,7 @@ function toHtmlAnimationDTO(animation: HtmlAnimation): HtmlAnimationDTO {
     loop: animation.loop,
     width: animation.width,
     height: animation.height,
-    bodyHtml: animation.bodyHtml,
-    css: animation.css,
-    javascript: animation.javascript,
+    documentHtml: animation.documentHtml,
     accessibilityNotes: animation.accessibilityNotes,
     modelProvider: animation.modelProvider,
     modelName: animation.modelName,

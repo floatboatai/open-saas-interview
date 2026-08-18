@@ -3,52 +3,60 @@ import { buildSafeAnimationDocument } from "./safeDocument";
 import { createTestArtifact } from "./testFixtures";
 
 describe("safe animation document", () => {
-  it("embeds the canvas, CSP, and script nonce", () => {
-    const document = buildSafeAnimationDocument(createTestArtifact(), {
-      width: 1280,
-      height: 720,
-      durationSeconds: 6,
-      nonce: "a".repeat(32),
-    });
+  it("validates and prepares the complete canonical HTML source", () => {
+    const document = buildSafeAnimationDocument(createTestArtifact());
 
-    expect(document).toContain("--animation-width:1280px");
-    expect(document).toContain("--animation-height:720px");
-    expect(document).toContain('class="animation-viewport"');
-    expect(document).toContain('class="animation-artifact animation-stage"');
-    expect(document).toContain("viewport.clientWidth / 1280");
-    expect(document).toContain("viewport.clientHeight / 720");
-    expect(document).toContain("Content-Security-Policy");
-    expect(document).toContain(
-      "script-src &#39;nonce-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&#39;",
+    expect(document).toContain("<!doctype html>");
+    expect(document).toContain("var s=0x6d2b79f5");
+    expect(document.indexOf("var s=0x6d2b79f5")).toBeLessThan(
+      document.indexOf("</head>"),
     );
-    expect(document).toContain('nonce="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"');
   });
 
-  it("rejects forbidden body elements", () => {
+  it("rejects fragments instead of complete documents", () => {
     expect(() =>
       buildSafeAnimationDocument(
         createTestArtifact({
-          bodyHtml: '<iframe src="https://example.com"></iframe>',
+          documentHtml: "<section><h1>Not a document</h1></section>",
         }),
-        { width: 1280, height: 720, durationSeconds: 6 },
+      ),
+    ).toThrow(/complete HTML document/i);
+  });
+
+  it("rejects forbidden elements and browser APIs", () => {
+    expect(() =>
+      buildSafeAnimationDocument(
+        createTestArtifact({
+          documentHtml: createTestArtifact().documentHtml.replace(
+            "<body>",
+            '<body><iframe src="about:blank"></iframe>',
+          ),
+        }),
       ),
     ).toThrow(/forbidden element/i);
-  });
-
-  it("rejects network APIs and external CSS", () => {
-    expect(() =>
-      buildSafeAnimationDocument(
-        createTestArtifact({ javascript: "fetch('https://example.com')" }),
-        { width: 1280, height: 720, durationSeconds: 6 },
-      ),
-    ).toThrow(/forbidden API/i);
 
     expect(() =>
       buildSafeAnimationDocument(
         createTestArtifact({
-          css: ".a{background:url(https://example.com/a.png)}",
+          documentHtml: createTestArtifact().documentHtml.replace(
+            "</body>",
+            "<script>fetch('https://example.com')</script></body>",
+          ),
         }),
-        { width: 1280, height: 720, durationSeconds: 6 },
+      ),
+    ).toThrow(/forbidden browser API/i);
+  });
+
+  it("rejects external resources", () => {
+    const base = createTestArtifact().documentHtml;
+    expect(() =>
+      buildSafeAnimationDocument(
+        createTestArtifact({
+          documentHtml: base.replace(
+            "<body>",
+            '<body><img src="https://example.com/a.png" alt="external">',
+          ),
+        }),
       ),
     ).toThrow(/external resource/i);
   });

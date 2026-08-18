@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
@@ -18,10 +18,7 @@ export type RenderProgress = {
 export type RenderAnimationVideoOptions = {
   exportId: string;
   format: ExportFormat;
-  animation: Pick<
-    GeneratedArtifact,
-    "bodyHtml" | "css" | "javascript" | "title"
-  > & {
+  animation: Pick<GeneratedArtifact, "documentHtml"> & {
     width: number;
     height: number;
     durationSeconds: number;
@@ -65,7 +62,7 @@ async function renderWithoutConcurrency(
   try {
     await throwIfCanceled(options);
     options.onProgress?.({ stage: "RENDERING", progress: 5 });
-    recordingPath = await recordAnimation(options, workDir);
+    recordingPath = await renderDeterministicFrames(options, workDir);
     await throwIfCanceled(options);
 
     options.onProgress?.({ stage: "ENCODING", progress: 65 });
@@ -84,24 +81,15 @@ async function renderWithoutConcurrency(
   }
 }
 
-async function recordAnimation(
+async function renderDeterministicFrames(
   options: RenderAnimationVideoOptions,
   workDir: string,
 ): Promise<string> {
   const { animation } = options;
-  const document = buildSafeAnimationDocument(
-    {
-      bodyHtml: animation.bodyHtml,
-      css: animation.css,
-      javascript: animation.javascript,
-      title: animation.title,
-    } as GeneratedArtifact,
-    {
-      width: animation.width,
-      height: animation.height,
-      durationSeconds: animation.durationSeconds,
-    },
-  );
+  const animationDocument = buildSafeAnimationDocument(animation);
+
+  const framesDir = path.join(workDir, "frames");
+  await mkdir(framesDir, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
   const browserContext = await browser.newContext({
@@ -111,14 +99,13 @@ async function recordAnimation(
     },
     deviceScaleFactor: 1,
     reducedMotion: "no-preference",
-    recordVideo: {
-      dir: workDir,
-      size: {
-        width: animation.width,
-        height: animation.height,
-      },
-    },
   });
+
+  // Install the fake clock before the document loads so generated JavaScript,
+  // requestAnimationFrame, performance.now(), and timers all follow the
+  // renderer's deterministic frame timeline rather than wall-clock time.
+  await browserContext.clock.install({ time: -60_000 });
+  await browserContext.clock.pauseAt(0);
 
   try {
     await browserContext.route("**/*", (route) => {
@@ -130,37 +117,67 @@ async function recordAnimation(
     });
 
     const page = await browserContext.newPage();
-    const video = page.video();
-    if (!video) {
-      throw new Error("Chromium did not start video recording");
+    const client = await browserContext.newCDPSession(page);
+    const animationIds = new Set<string>();
+
+    client.on("Animation.animationStarted", (event) => {
+      animationIds.add(event.animation.id);
+    });
+    client.on("Animation.animationUpdated", (event) => {
+      animationIds.add(event.animation.id);
+    });
+    await client.send("Animation.enable");
+    await page.setContent(animationDocument, { waitUntil: "load" });
+    await page.evaluate(() => document.fonts?.ready);
+
+    const totalFrames = Math.round(
+      animation.durationSeconds * options.fps * options.loops,
+    );
+    if (totalFrames < 1) {
+      throw new Error("Animation export requires at least one frame");
     }
 
-    await page.setContent(document, { waitUntil: "load" });
-    options.onProgress?.({ stage: "RENDERING", progress: 25 });
+    const frameIntervalMs = 1000 / options.fps;
+    for (let frameIndex = 0; frameIndex < totalFrames; frameIndex += 1) {
+      if (frameIndex > 0) {
+        await page.clock.runFor(frameIntervalMs);
+      }
 
-    const recordingMs = animation.durationSeconds * options.loops * 1000 + 500;
-    let elapsedMs = 0;
-    while (elapsedMs < recordingMs) {
-      const waitMs = Math.min(250, recordingMs - elapsedMs);
-      await page.waitForTimeout(waitMs);
-      elapsedMs += waitMs;
+      const frameTimeMs = frameIndex * frameIntervalMs;
+      const ids = [...animationIds];
+      if (ids.length > 0) {
+        // Seeking through the animation engine covers CSS animations,
+        // transitions, and Web Animations, including delayed/infinite ones.
+        await client.send("Animation.setPaused", {
+          animations: ids,
+          paused: true,
+        });
+        await client.send("Animation.seekAnimations", {
+          animations: ids,
+          currentTime: frameTimeMs,
+        });
+      }
+
       await throwIfCanceled(options);
+      await page.screenshot({
+        path: path.join(
+          framesDir,
+          `frame-${String(frameIndex).padStart(6, "0")}.png`,
+        ),
+        type: "png",
+        fullPage: false,
+      });
+
       options.onProgress?.({
         stage: "RENDERING",
-        progress: 25 + Math.floor((elapsedMs / recordingMs) * 35),
+        progress: 25 + Math.floor(((frameIndex + 1) / totalFrames) * 35),
       });
     }
 
     await browserContext.close();
-    const filePath = await video.path();
-    if (!filePath) {
-      throw new Error("Chromium did not produce a recording");
-    }
-    return filePath;
+    return framesDir;
   } finally {
-    if (browserContext) {
-      await browserContext.close();
-    }
+    await browserContext.close();
     await browser.close();
   }
 }
@@ -174,15 +191,6 @@ async function encodeRecording(
     workDir,
     `${options.exportId}.${options.format.toLowerCase()}`,
   );
-  const needsScale =
-    options.animation.width !== options.exportWidth ||
-    options.animation.height !== options.exportHeight;
-
-  if (options.format === "WEBM" && !needsScale) {
-    await copyRecording(recordingPath, outputPath);
-    return outputPath;
-  }
-
   const codecArgs =
     options.format === "MP4"
       ? ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
@@ -190,8 +198,12 @@ async function encodeRecording(
 
   await runFfmpeg(options, [
     "-y",
+    "-framerate",
+    String(options.fps),
+    "-start_number",
+    "0",
     "-i",
-    recordingPath,
+    path.join(recordingPath, "frame-%06d.png"),
     "-an",
     "-r",
     String(options.fps),
@@ -202,11 +214,6 @@ async function encodeRecording(
   ]);
 
   return outputPath;
-}
-
-async function copyRecording(from: string, to: string) {
-  const { copyFile } = await import("node:fs/promises");
-  await copyFile(from, to);
 }
 
 async function runFfmpeg(options: RenderAnimationVideoOptions, args: string[]) {

@@ -22,9 +22,7 @@ export type HtmlAnimationDTO = {
   loop: boolean;
   width: number;
   height: number;
-  bodyHtml: string;
-  css: string;
-  javascript: string;
+  documentHtml: string;
   accessibilityNotes: string;
   modelProvider: string;
   modelName: string;

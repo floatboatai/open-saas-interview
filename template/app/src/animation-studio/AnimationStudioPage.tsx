@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -35,7 +36,6 @@ import {
   type ExportFormat,
   type ExportFps,
   type ExportResolution,
-  type GeneratedArtifact,
 } from "./contract";
 import { buildSafeAnimationDocument } from "./safeDocument";
 import type {
@@ -125,7 +125,6 @@ export function AnimationStudioPage() {
     new Set<string>(),
   );
   const [openExportId, setOpenExportId] = useState<string | null>(null);
-  const [codeAsset, setCodeAsset] = useState<HtmlAnimationDTO | null>(null);
   const [exportTarget, setExportTarget] = useState<HtmlAnimationDTO | null>(
     null,
   );
@@ -770,7 +769,7 @@ export function AnimationStudioPage() {
                             <h4>输入营销意图，生成第一条动画</h4>
                             <p>
                               固定画布 · 自包含单文件 ·
-                              自动播放。生成后可在此重播、查看代码与下载 HTML。
+                              自动播放。生成后可在此重播，并发起视频导出。
                             </p>
                           </div>
                           <div className="ovl ovl-load ovl-light">
@@ -808,22 +807,7 @@ export function AnimationStudioPage() {
                         <Icon name="replay" className="ic ic-s" />
                         重播
                       </button>
-                      <button
-                        className="btn"
-                        disabled={!selected}
-                        onClick={() => setCodeAsset(selected)}
-                      >
-                        <Icon name="code" className="ic ic-s" />
-                        查看代码
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={!selected}
-                        onClick={() => selected && downloadHtml(selected)}
-                      >
-                        <Icon name="down" className="ic ic-s" />
-                        下载 HTML
-                      </button>
+
                       <div className="stage-meta">
                         {selected
                           ? `${selected.id.slice(0, 8)} · ${
@@ -906,13 +890,6 @@ export function AnimationStudioPage() {
                         <div className="dt-actions">
                           <button
                             className="btn btn-pri"
-                            onClick={() => downloadHtml(assetDetail)}
-                          >
-                            <Icon name="down" className="ic ic-s" />
-                            下载 HTML
-                          </button>
-                          <button
-                            className="btn"
                             onClick={() => setExportTarget(assetDetail)}
                           >
                             <Icon name="film" className="ic ic-s" />
@@ -924,12 +901,6 @@ export function AnimationStudioPage() {
                             onClick={() => setReplayKey((v) => v + 1)}
                           >
                             <Icon name="replay" />
-                          </button>
-                          <button
-                            className="ibtn"
-                            onClick={() => setCodeAsset(assetDetail)}
-                          >
-                            <Icon name="code" />
                           </button>
                           <button
                             className="ibtn"
@@ -1182,14 +1153,6 @@ export function AnimationStudioPage() {
                             </div>
                             <div className="atime">{date(item.createdAt)}</div>
                             <div className="aops">
-                              <button
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  downloadHtml(item);
-                                }}
-                              >
-                                <Icon name="down" />
-                              </button>
                               <button
                                 onClick={(event) => {
                                   event.stopPropagation();
@@ -1565,9 +1528,6 @@ export function AnimationStudioPage() {
           </div>
         </div>
       )}
-      {codeAsset && (
-        <CodeModal animation={codeAsset} onClose={() => setCodeAsset(null)} />
-      )}
       {deleteTarget && (
         <Modal title="删除资产" onClose={() => setDeleteTarget(null)}>
           <p className="gate-note">
@@ -1753,19 +1713,57 @@ function AnimationFrame({
   animation: HtmlAnimationDTO;
   replayKey?: number;
 }) {
-  const html = buildSafeAnimationDocument(animation as GeneratedArtifact, {
-    width: animation.width,
-    height: animation.height,
-    durationSeconds: animation.durationSeconds,
-  });
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const canvas = frame?.parentElement;
+    if (!frame || !canvas) return;
+
+    const updateScale = () => {
+      setScale(
+        Math.min(
+          canvas.clientWidth / animation.width,
+          canvas.clientHeight / animation.height,
+        ),
+      );
+    };
+    updateScale();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateScale);
+      return () => window.removeEventListener("resize", updateScale);
+    }
+
+    const observer = new ResizeObserver(updateScale);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [animation.height, animation.width]);
+
+  const html = useMemo(
+    () => buildSafeAnimationDocument(animation),
+    [animation],
+  );
+
   return (
-    <iframe
-      key={`${animation.id}-${replayKey ?? 0}`}
-      className="scene-holder"
-      title={`${animation.title} preview`}
-      sandbox="allow-scripts"
-      srcDoc={html}
-    />
+    <div
+      ref={frameRef}
+      className="animation-scale"
+      style={{
+        width: animation.width,
+        height: animation.height,
+        transform: `scale(${scale})`,
+      }}
+    >
+      <iframe
+        key={`${animation.id}-${replayKey ?? 0}`}
+        className="scene-holder"
+        title={`${animation.title} preview`}
+        sandbox="allow-scripts"
+        srcDoc={html}
+      />
+    </div>
   );
 }
 
@@ -1777,56 +1775,6 @@ function AnimationThumb({ animation }: { animation: HtmlAnimationDTO }) {
     >
       <AnimationFrame animation={animation} />
     </div>
-  );
-}
-
-function CodeModal({
-  animation,
-  onClose,
-}: {
-  animation: HtmlAnimationDTO;
-  onClose: () => void;
-}) {
-  const html = buildSafeAnimationDocument(animation as GeneratedArtifact, {
-    width: animation.width,
-    height: animation.height,
-    durationSeconds: animation.durationSeconds,
-  });
-  return (
-    <Modal
-      title="动画源码 · 自包含单文件"
-      subtitle={bytes(new TextEncoder().encode(html).length)}
-      onClose={onClose}
-      wide
-    >
-      <div className="code-head">
-        <span className="chip">HTML5</span>
-        <span className="chip">零依赖</span>
-        <span className="chip">自动播放</span>
-        <span className="chip">可离线</span>
-        <span style={{ flex: 1 }} />
-        <button
-          className="btn btn-sm"
-          onClick={() => navigator.clipboard.writeText(html)}
-        >
-          <Icon name="copy" className="ic ic-s" />
-          复制
-        </button>
-        <button className="btn btn-sm" onClick={() => downloadHtml(animation)}>
-          <Icon name="down" className="ic ic-s" />
-          下载
-        </button>
-      </div>
-      <div className="code-wrap">
-        <pre>
-          {html.split("\n").map((line, index) => (
-            <div className="cl" key={index}>
-              {line || " "}
-            </div>
-          ))}
-        </pre>
-      </div>
-    </Modal>
   );
 }
 
@@ -2072,28 +2020,4 @@ function bytes(value: number | null) {
   return value >= 1048576
     ? `${(value / 1048576).toFixed(1)} MB`
     : `${(value / 1024).toFixed(1)} KB`;
-}
-function animationFilename(animation: HtmlAnimationDTO) {
-  return (
-    animation.title
-      .replaceAll(/[\\/:*?"<>|\s]+/g, "-")
-      .replace(/^[-.]+|[-.]+$/g, "") || "animation"
-  );
-}
-function downloadHtml(animation: HtmlAnimationDTO) {
-  const html = buildSafeAnimationDocument(animation as GeneratedArtifact, {
-    width: animation.width,
-    height: animation.height,
-    durationSeconds: animation.durationSeconds,
-  });
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${animationFilename(animation)}-${animation.id.slice(
-    0,
-    8,
-  )}.html`;
-  anchor.click();
-  URL.revokeObjectURL(url);
 }

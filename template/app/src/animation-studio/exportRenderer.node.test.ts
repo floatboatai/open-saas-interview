@@ -1,4 +1,5 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,6 +24,35 @@ describe.skipIf(!shouldRunRendererTests)("animation export renderer", () => {
     }
   });
 
+  it("renders the same rAF-driven animation to identical output", async () => {
+    const renderOnce = async (exportId: string) => {
+      const result = await renderAnimationVideo({
+        exportId,
+        format: "MP4",
+        animation: {
+          ...createTestArtifact({
+            title: "Deterministic renderer test",
+            documentHtml: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{width:100%;height:100%;margin:0}.scene{position:relative;width:100%;height:100%;background:#172554}#dot{position:absolute;left:0;top:0;width:32px;height:32px;background:#0ea5e9}</style></head><body><div class="scene"><div id="dot"></div></div><script>(function(){var dot=document.getElementById("dot");function draw(now){dot.style.transform="translateX("+Math.floor(now/20)+"px)";requestAnimationFrame(draw)}requestAnimationFrame(draw)})();</script></body></html>`,
+          }),
+          width: 320,
+          height: 180,
+          durationSeconds: 1,
+        },
+        exportWidth: 320,
+        exportHeight: 180,
+        fps: 5,
+        loops: 1,
+        workDir: workDirs[0],
+      });
+      const bytes = await readFile(result.filePath);
+      return createHash("sha256").update(bytes).digest("hex");
+    };
+
+    expect(await renderOnce("deterministic-first")).toBe(
+      await renderOnce("deterministic-second"),
+    );
+  }, 20000);
+
   it.each<ExportFormat>(["MP4", "WEBM"])(
     "renders a nonempty %s file",
     async (format) => {
@@ -32,8 +62,7 @@ describe.skipIf(!shouldRunRendererTests)("animation export renderer", () => {
         animation: {
           ...createTestArtifact({
             title: `Renderer ${format} test`,
-            css: `.scene{width:100%;height:100%;background:linear-gradient(120deg,#172554,#0ea5e9)} .scene h1{color:#f8fafc;animation:move 2s ease-in-out infinite alternate} @keyframes move{to{transform:translateX(30%)}}`,
-            javascript: "",
+            documentHtml: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{width:100%;height:100%;margin:0}.scene{width:100%;height:100%;background:linear-gradient(120deg,#172554,#0ea5e9)} .scene h1{color:#f8fafc;animation:move 2s ease-in-out infinite alternate} @keyframes move{to{transform:translateX(30%)}}</style></head><body><div class="scene"><h1>Renderer</h1></div></body></html>`,
           }),
           width: 320,
           height: 180,

@@ -1,10 +1,15 @@
-import { MAX_COMBINED_CODE_BYTES, type GeneratedArtifact } from "./contract";
+import { MAX_DOCUMENT_HTML_BYTES, type GeneratedArtifact } from "./contract";
 
-const forbiddenBodyTags =
-  /<\s*(script|iframe|frame|object|embed|link|meta|base|form)\b/i;
+const forbiddenDocumentTags =
+  /<\s*(iframe|frame|frameset|object|embed|link|base|form)\b/i;
 const forbiddenJavascriptApis =
-  /\b(fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon)\s*\(/i;
-const externalJavascriptResource = /https?:\/\//i;
+  /\b(fetch|XMLHttpRequest|WebSocket|EventSource|importScripts|sendBeacon|openDatabase|localStorage|sessionStorage|indexedDB)\b/i;
+const externalResourceAttribute =
+  /\b(?:src|href|action|xlink:href|data)\s*=\s*(["'])\s*(https?:|\/\/)/i;
+const externalCssUrl = /url\s*\(\s*(["']?)\s*(https?:|\/\/)/i;
+const scriptSrc = /<\s*script\b[^>]*\bsrc\s*=/i;
+const eventHandler = /\son[a-z]+\s*=/i;
+const javascriptUrl = /javascript\s*:/i;
 
 export class UnsafeAnimationArtifactError extends Error {
   constructor(reason: string) {
@@ -14,37 +19,61 @@ export class UnsafeAnimationArtifactError extends Error {
 }
 
 export function validateGeneratedArtifactForDocument(
-  artifact: GeneratedArtifact,
+  artifact: Pick<GeneratedArtifact, "documentHtml">,
 ): void {
-  if (forbiddenBodyTags.test(artifact.bodyHtml)) {
-    throw new UnsafeAnimationArtifactError(
-      "body HTML contains a forbidden element",
-    );
-  }
-  if (externalJavascriptResource.test(artifact.bodyHtml)) {
-    throw new UnsafeAnimationArtifactError(
-      "body HTML references an external URL",
-    );
-  }
-  if (/@import/i.test(artifact.css) || containsExternalCssUrl(artifact.css)) {
-    throw new UnsafeAnimationArtifactError("CSS contains an external resource");
-  }
+  const document = artifact.documentHtml.trim();
+
   if (
-    forbiddenJavascriptApis.test(artifact.javascript) ||
-    externalJavascriptResource.test(artifact.javascript) ||
-    /<\s*\/?\s*script/i.test(artifact.javascript)
+    !/^<!doctype\s+html\s*>/i.test(document) ||
+    !/<\s*html\b/i.test(document) ||
+    !/<\s*head\b/i.test(document) ||
+    !/<\s*body\b/i.test(document)
   ) {
     throw new UnsafeAnimationArtifactError(
-      "JavaScript uses a forbidden API or element",
+      "artifact must be a complete HTML document",
     );
   }
 
-  const combinedBytes = new TextEncoder().encode(
-    `${artifact.bodyHtml}${artifact.css}${artifact.javascript}`,
-  ).length;
-  if (combinedBytes > MAX_COMBINED_CODE_BYTES) {
+  if (!/<meta[^>]+charset=["']?utf-8/i.test(document)) {
+    throw new UnsafeAnimationArtifactError("document must declare UTF-8");
+  }
+  if (forbiddenDocumentTags.test(document)) {
     throw new UnsafeAnimationArtifactError(
-      `combined code exceeds ${MAX_COMBINED_CODE_BYTES} bytes`,
+      "document contains a forbidden element",
+    );
+  }
+  if (scriptSrc.test(document)) {
+    throw new UnsafeAnimationArtifactError(
+      "document contains an external or src-based script",
+    );
+  }
+  if (
+    externalResourceAttribute.test(document) ||
+    externalCssUrl.test(document) ||
+    /@import/i.test(document)
+  ) {
+    throw new UnsafeAnimationArtifactError(
+      "document references an external resource",
+    );
+  }
+  if (eventHandler.test(document) || javascriptUrl.test(document)) {
+    throw new UnsafeAnimationArtifactError(
+      "document contains an inline event handler",
+    );
+  }
+  if (
+    forbiddenJavascriptApis.test(document) ||
+    /\bdocument\.cookie\b/i.test(document)
+  ) {
+    throw new UnsafeAnimationArtifactError(
+      "JavaScript uses a forbidden browser API",
+    );
+  }
+
+  const bytes = new TextEncoder().encode(document).length;
+  if (bytes > MAX_DOCUMENT_HTML_BYTES) {
+    throw new UnsafeAnimationArtifactError(
+      `document exceeds ${MAX_DOCUMENT_HTML_BYTES} bytes`,
     );
   }
 }
@@ -57,101 +86,23 @@ export function createAnimationNonce(): string {
   );
 }
 
+/**
+ * Returns the canonical source with deterministic randomness installed. The
+ * stored artifact is never mutated; preview and export each receive a prepared
+ * rendering copy.
+ */
 export function buildSafeAnimationDocument(
-  artifact: GeneratedArtifact,
-  options: {
-    width: number;
-    height: number;
-    durationSeconds: number;
-    nonce?: string;
-  },
+  artifact: Pick<GeneratedArtifact, "documentHtml">,
 ): string {
   validateGeneratedArtifactForDocument(artifact);
+  const deterministicRandom = `<script>(function(){var s=0x6d2b79f5;Math.random=function(){s|=0;s=(s+0x6d2b79f5)|0;var t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}})();</script>`;
+  const document = artifact.documentHtml.trim();
 
-  const nonce = options.nonce ?? createAnimationNonce();
-  if (!/^[0-9a-f]{32}$/i.test(nonce)) {
-    throw new Error("Invalid animation script nonce");
+  if (/<\/head\s*>/i.test(document)) {
+    return document.replace(/<\/head\s*>/i, `${deterministicRandom}</head>`);
   }
 
-  const csp = [
-    "default-src 'none'",
-    "style-src 'unsafe-inline'",
-    `script-src 'nonce-${nonce}'`,
-    "img-src data: blob:",
-    "font-src data:",
-    "connect-src 'none'",
-    "media-src 'none'",
-    "frame-src 'none'",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join("; ");
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">
-<title>${escapeHtml(artifact.title)}</title>
-<style>
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-html,body{width:100%;height:100%;background:#fff}
-body{display:flex;align-items:center;justify-content:center;overflow:hidden}
-.animation-viewport{--animation-width:${options.width}px;--animation-height:${
-    options.height
-  }px;--animation-duration:${
-    options.durationSeconds
-  }s;position:relative;width:100vw;height:100vh;display:grid;place-items:center;overflow:hidden;background:#fff;isolation:isolate}
-.animation-artifact{position:absolute;left:0;top:0;width:var(--animation-width);height:var(--animation-height);transform-origin:0 0}
-.animation-viewport *{box-sizing:border-box}
-.animation-viewport [hidden]{display:none!important}
-${artifact.css}
-</style>
-</head>
-<body>
-<main class="animation-viewport" role="img" aria-label="${escapeHtml(
-    artifact.title,
-  )}">
-<div class="animation-artifact animation-stage">
-${artifact.bodyHtml}
-</div>
-</main>
-<script nonce="${escapeHtml(nonce)}">
-(function () {
-  var viewport = document.querySelector(".animation-viewport");
-  var artifact = document.querySelector(".animation-artifact");
-  if (!viewport || !artifact) return;
-
-  function fitArtifact() {
-    var scale = Math.min(
-      viewport.clientWidth / ${options.width},
-      viewport.clientHeight / ${options.height},
-    );
-    artifact.style.transform = "scale(" + scale + ")";
-  }
-
-  fitArtifact();
-  window.addEventListener("resize", fitArtifact);
-})();
-${artifact.javascript}
-</script>
-</body>
-</html>`;
-}
-
-function containsExternalCssUrl(css: string): boolean {
-  return [...css.matchAll(/url\s*\(([^)]*)\)/gi)].some((match) => {
-    const value = match[1]?.trim().replace(/^['"]|['"]$/g, "") ?? "";
-    return !value.startsWith("data:") && !value.startsWith("blob:");
-  });
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+  // Validation requires <head>, but keep this fallback defensive for parsers
+  // that normalize an unclosed head while still preserving a complete document.
+  return document.replace(/<body\b/i, `${deterministicRandom}<body`);
 }

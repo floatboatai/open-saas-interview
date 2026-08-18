@@ -37,7 +37,7 @@ export const MIN_GENERATION_DURATION_SECONDS = 5;
 export const MAX_EXPORT_DURATION_SECONDS = 60;
 export const MIN_EXPORT_LOOPS = 1;
 export const MAX_EXPORT_LOOPS = 5;
-export const MAX_COMBINED_CODE_BYTES = 60 * 1024;
+export const MAX_DOCUMENT_HTML_BYTES = 80 * 1024;
 
 export const motionBriefSchema = z.object({
   goal: z.string().min(3).max(240),
@@ -56,9 +56,7 @@ export const generatedArtifactSchema = z.object({
   title: z.string().min(2).max(90),
   summary: z.string().min(10).max(320),
   motionBrief: motionBriefSchema,
-  bodyHtml: z.string().min(20).max(40_000),
-  css: z.string().min(20).max(40_000),
-  javascript: z.string().max(40_000),
+  documentHtml: z.string().min(50).max(80_000),
   accessibilityNotes: z.string().min(10).max(600),
 });
 

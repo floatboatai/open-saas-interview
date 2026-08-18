@@ -42,7 +42,7 @@ export async function generateAnimationArtifact(
       {
         role: "system",
         content:
-          "You generate self-contained HTML marketing animations. Return only a JSON object matching the requested schema. Never include external URLs, network requests, scripts in bodyHtml, imports, iframes, forms, or uploadable content.",
+          "You generate complete, self-contained HTML marketing animation documents. Return only a JSON object matching the requested schema. Never include external resources, network requests, imports, iframes, forms, or uploadable content.",
       },
       {
         role: "user",
@@ -117,11 +117,8 @@ function createRealModelPrompt(request: GenerationRequest): string {
           colorPalette: ["#RRGGBB, 2-6 items"],
           typographyNotes: "string",
         },
-        bodyHtml:
-          "semantic HTML fragment only; no script/style/html/head/body tags",
-        css: "CSS scoped to .animation-stage; no external resources",
-        javascript:
-          "optional IIFE; no network, storage, DOM creation, or external imports",
+        documentHtml:
+          "complete HTML document string: doctype, html, head with UTF-8 meta and inline style, body, and optional inline script; no external resources or event-handler attributes",
         accessibilityNotes: "string, 10-600 characters",
       },
     },
@@ -170,18 +167,16 @@ function createMockArtifact(request: GenerationRequest): GenerationResult {
       typographyNotes:
         "Use a tight display hierarchy with high contrast and no decorative fonts.",
     },
-    bodyHtml: `<section class="mock-scene" data-testid="mock-animation-scene">
-  <div class="mock-copy">
-    <p class="mock-eyebrow">AI Motion Studio</p>
-    <h1>${safeTitle}</h1>
-    <p class="mock-subline">${safePrompt}</p>
-  </div>
-  <div class="mock-panels" aria-hidden="true">
-    <span></span><span></span><span></span>
-  </div>
-  <div class="mock-rail" aria-hidden="true"><i></i></div>
-</section>`,
-    css: `.mock-scene{position:relative;display:grid;grid-template-rows:1fr auto;gap:28px;width:100%;height:100%;padding:8%;overflow:hidden;background:linear-gradient(135deg,#f8fafc,#e2e8f0);color:#172554}
+    documentHtml: `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${safeTitle}</title>
+<style>
+:root{--animation-duration:${request.durationSeconds}s}
+html,body{width:100%;height:100%;margin:0}
+.mock-scene{position:relative;display:grid;grid-template-rows:1fr auto;gap:28px;width:100%;height:100%;padding:8%;overflow:hidden;background:linear-gradient(135deg,#f8fafc,#e2e8f0);color:#172554}
 .mock-copy{max-width:72%;animation:mock-copy-in .8s cubic-bezier(.2,.8,.2,1) both}
 .mock-eyebrow{margin:0 0 14px;font:600 clamp(14px,2vw,22px)/1.2 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#0ea5e9}
 .mock-copy h1{margin:0;font:800 clamp(32px,6vw,84px)/1.03 system-ui,sans-serif;letter-spacing:-.03em}
@@ -194,21 +189,35 @@ function createMockArtifact(request: GenerationRequest): GenerationResult {
 .mock-rail i{display:block;width:100%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#0ea5e9,#f97316);transform-origin:left center;animation:mock-rail var(--animation-duration) linear both}
 @keyframes mock-copy-in{from{opacity:0;transform:translateY(8%)}to{opacity:1;transform:none}}
 @keyframes mock-panel-in{to{opacity:1;transform:none}}
-@keyframes mock-rail{from{transform:scaleX(0)}to{transform:scaleX(1)}}`,
-    javascript: `(function () {
+@keyframes mock-rail{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+</style>
+</head>
+<body>
+<section class="mock-scene" data-testid="mock-animation-scene">
+  <div class="mock-copy">
+    <p class="mock-eyebrow">AI Motion Studio</p>
+    <h1>${safeTitle}</h1>
+    <p class="mock-subline">${safePrompt}</p>
+  </div>
+  <div class="mock-panels" aria-hidden="true">
+    <span></span><span></span><span></span>
+  </div>
+  <div class="mock-rail" aria-hidden="true"><i></i></div>
+</section>
+<script>
+(function () {
   var scene = document.querySelector(".mock-scene");
-  if (!scene || !window.matchMedia) {
-    return;
-  }
-
+  if (!scene || !window.matchMedia) return;
   var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   function syncReducedMotion() {
     scene.classList.toggle("mock-reduced", reducedMotion.matches);
   }
-
   reducedMotion.addEventListener("change", syncReducedMotion);
   syncReducedMotion();
-})();`,
+})();
+</script>
+</body>
+</html>`,
     accessibilityNotes:
       "The scene uses a single image role, high-contrast text, and honors prefers-reduced-motion.",
     provider: "mock",

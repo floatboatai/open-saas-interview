@@ -11,3 +11,8 @@ template/app/package-lock.json
 
 .local-bin/
 .playwright-cli/
+
+.codex-screenshots/
+
+# Local interview and PR preparation notes.
+docs/

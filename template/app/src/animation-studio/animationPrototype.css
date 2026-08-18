@@ -1157,6 +1157,19 @@ textarea:focus,
   height: 100%;
   border: 0;
 }
+.animation-scale {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.animation-scale .scene-holder {
+  position: relative;
+  inset: auto;
+  display: block;
+}
 .ovl .glyph {
   width: 50px;
   height: 50px;

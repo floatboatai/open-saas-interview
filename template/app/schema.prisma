@@ -84,9 +84,7 @@ model HtmlAnimation {
   loop                      Boolean
   width                     Int
   height                    Int
-  bodyHtml                  String
-  css                       String
-  javascript                String
+  documentHtml              String
   accessibilityNotes        String
   modelProvider             String
   modelName                 String

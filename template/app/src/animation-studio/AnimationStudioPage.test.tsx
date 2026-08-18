@@ -30,6 +30,9 @@ describe("AnimationStudioPage", () => {
       "Test marketing animation preview",
     );
     expect(preview).toHaveAttribute("sandbox", "allow-scripts");
+    expect(
+      screen.queryByRole("button", { name: /下载 HTML|查看代码/ }),
+    ).not.toBeInTheDocument();
     expect(preview).not.toHaveAttribute("allow-same-origin");
 
     fireEvent.click(screen.getAllByRole("button", { name: "工作台" })[0]);
@@ -208,9 +211,7 @@ function createStudioData(): AnimationStudioData {
         loop: true,
         width: 1280,
         height: 720,
-        bodyHtml: '<section class="scene"><h1>Test</h1></section>',
-        css: ".scene{width:100%;height:100%;background:#e2e8f0}",
-        javascript: "",
+        documentHtml: `<!doctype html><html><head><meta charset="utf-8"><style>html,body{width:100%;height:100%;margin:0}.scene{width:100%;height:100%;background:#e2e8f0;display:grid;place-items:center}</style></head><body><section class="scene"><h1>Test</h1></section></body></html>`,
         accessibilityNotes: "Text alternative available.",
         modelProvider: "mock",
         modelName: "deterministic-animation-fixture",
