@@ -1,4 +1,4 @@
-import type { AiCallLog, Task } from "wasp/entities";
+import type { Task } from "wasp/entities";
 import type {
   AdminSetAiQuota,
   GetAiCallLogs,
@@ -52,8 +52,8 @@ function clientIp(request: {
 
 function sendError(
   response: {
-    status: (status: number) => { json: (body: object) => void };
-    set: (name: string, value: string) => void;
+    status: (status: number) => { json: (body: unknown) => unknown };
+    set: (name: string, value: string) => unknown;
   },
   error: unknown,
 ) {
@@ -165,10 +165,7 @@ export const getAiQuota: GetAiQuota = async (_req, res, context) => {
   }
 };
 
-export const getAiCallLogs: GetAiCallLogs<
-  never,
-  { logs: AiCallLog[]; total: number }
-> = async (req, res, context) => {
+export const getAiCallLogs: GetAiCallLogs = async (req, res, context) => {
   try {
     const user = requireUser(context.user);
     const { page, pageSize } = paginationSchema.parse(req.query);

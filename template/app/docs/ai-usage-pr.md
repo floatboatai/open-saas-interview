@@ -38,7 +38,7 @@
 1. 在 `.env.server` 设置 `REDIS_URL`、`OPENAI_API_KEY` 和可选的 `AI_*` 配置。
 2. 运行 `wasp db migrate-dev --name add-ai-call-log` 生成并执行 `AiCallLog` 迁移。
 3. 运行 `wasp start`，登录后访问 `/demo-app`。
-4. 运行 `npx vitest run src/ai-usage/time.test.ts` 验证 UTC+8 日界与分钟窗口计算。
+4. 安装依赖后运行 `npx vitest run --config vitest.ai-usage.config.ts` 验证 UTC+8 日界与分钟窗口计算。
 5. 使用 `npx tsx scripts/ai-usage-concurrency-test.ts` 验证 100 个并发请求只成功扣减 10 次（需先安装 `tsx`，或用任意 TypeScript 运行器）。
 6. 手动重复同一个 `requestId` 调用 `/ai/generate-schedule`，确认只产生一条 `AiCallLog`。
 
