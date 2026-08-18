@@ -125,10 +125,10 @@ export const generateGptResponse: GenerateGptResponse<
       },
     });
   } catch (err) {
+    if (creditReserved) {
+      await refundCredit(context.user.id);
+    }
     if (isUniqueConstraintError(err)) {
-      if (creditReserved) {
-        await refundCredit(context.user.id);
-      }
       return replayIdempotentResponse(idempotencyKey);
     }
     throw err;
