@@ -26,6 +26,8 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  htmlAnimations            HtmlAnimation[]
+  animationExports          AnimationExport[]
 }
 
 model GptResponse {
@@ -61,6 +63,77 @@ model File {
   name                      String
   type                      String
   s3Key                     String
+}
+
+model HtmlAnimation {
+  id                        String           @id @default(uuid())
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+
+  user                      User             @relation(fields: [userId], references: [id])
+  userId                    String
+
+  originalPrompt            String
+  optimizedPrompt           String
+  motionBrief               Json
+  title                     String
+  summary                   String
+  category                  String           @default("ecom")
+  aspectRatio               String
+  durationSeconds           Int
+  loop                      Boolean
+  width                     Int
+  height                    Int
+  documentHtml              String
+  accessibilityNotes        String
+  modelProvider             String
+  modelName                 String
+  promptTokens              Int?
+  completionTokens          Int?
+  status                    String           @default("PENDING")
+  requestKey                String
+  creditReserved            Boolean          @default(false)
+  creditRefunded            Boolean          @default(false)
+  error                     String?
+
+  exports                   AnimationExport[]
+
+  @@unique([userId, requestKey])
+  @@index([userId, createdAt])
+}
+
+model AnimationExport {
+  id                        String           @id @default(uuid())
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+
+  user                      User             @relation(fields: [userId], references: [id])
+  userId                    String
+
+  animation                 HtmlAnimation    @relation(fields: [animationId], references: [id], onDelete: Cascade)
+  animationId               String
+  format                    String
+  resolution                String
+  width                     Int
+  height                    Int
+  fps                       Int
+  loops                     Int
+  status                    String           @default("QUEUED")
+  stage                     String           @default("QUEUED")
+  progress                  Int              @default(0)
+  errorMessage              String?
+  outputS3Key               String?
+  fileSizeBytes             Int?
+  startedAt                 DateTime?
+  completedAt               DateTime?
+  creditReserved            Boolean          @default(false)
+  creditRefunded            Boolean          @default(false)
+  retryOfId                 String?
+  retryOf                   AnimationExport? @relation("AnimationExportRetry", fields: [retryOfId], references: [id])
+  retries                   AnimationExport[] @relation("AnimationExportRetry")
+
+  @@index([userId, status])
+  @@index([animationId, createdAt])
 }
 
 model DailyStats {

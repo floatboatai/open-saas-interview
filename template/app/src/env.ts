@@ -1,4 +1,5 @@
 import { defineEnvValidationSchema } from "wasp/env";
+import { animationStudioEnvSchema } from "./animation-studio/env";
 
 import * as z from "zod";
 import { googleAnalyticsEnvSchema, plausibleEnvSchema } from "./analytics/env";
@@ -23,6 +24,7 @@ export const serverEnvValidationSchema = defineEnvValidationSchema(
     ...lemonSqueezyEnvSchema.shape,
     ...polarEnvSchema.shape,
     ...demoAiAppEnvSchema.shape,
+    ...animationStudioEnvSchema.shape,
     ...fileUploadEnvSchema.shape,
     ...plausibleEnvSchema.shape,
     ...googleAnalyticsEnvSchema.shape,

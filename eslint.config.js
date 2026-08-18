@@ -11,6 +11,8 @@ export default tseslint.config(
       "**/.wasp/**",
       "**/dist/**",
       "**/build/**",
+      ".local-bin/**",
+      ".playwright-cli/**",
       "app_diff/**",
       "**/public/**/*.js",
       "**/.astro/**",

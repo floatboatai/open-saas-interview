@@ -1,7 +1,14 @@
-import { LayoutDashboard, Settings, Shield } from "lucide-react";
+import { Film, LayoutDashboard, Settings, Shield } from "lucide-react";
 import { routes } from "wasp/client/router";
 
 export const userMenuItems = [
+  {
+    name: "AI HTML Animation Studio",
+    to: routes.AnimationStudioRoute.to,
+    icon: Film,
+    isAdminOnly: false,
+    isAuthRequired: true,
+  },
   {
     name: "AI Scheduler (Demo App)",
     to: routes.DemoAppRoute.to,
