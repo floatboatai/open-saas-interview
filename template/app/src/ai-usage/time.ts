@@ -1,6 +1,6 @@
 /**
  * UTC+8（Asia/Shanghai）日界与分钟窗口工具。
- * 额度按上海日历日重置；限流按 UTC 分钟桶计数。
+ * 额度按上海日历日重置；限流按 UTC 分钟桶做双桶滑动窗口。
  */
 
 export function getUtc8Day(now = new Date()) {
@@ -38,4 +38,21 @@ export function getUtc8Day(now = new Date()) {
 export function getUtcMinute(now = new Date()) {
   const minute = now.toISOString().slice(0, 16);
   return { minute, ttlSeconds: 60 - now.getUTCSeconds() || 60 };
+}
+
+export function previousUtcMinute(minute: string) {
+  const timestamp = Date.parse(`${minute}:00.000Z`);
+  if (Number.isNaN(timestamp)) {
+    throw new Error(`Invalid UTC minute bucket: ${minute}`);
+  }
+  return new Date(timestamp - 60_000).toISOString().slice(0, 16);
+}
+
+// 上一分钟计数按「当前分钟还剩多少秒」加权，得到约 60 秒的滑动窗口用量。
+export function slidingWindowCount(
+  currentCount: number,
+  previousCount: number,
+  remainingSecondsInMinute: number,
+) {
+  return previousCount * (remainingSecondsInMinute / 60) + currentCount;
 }

@@ -11,7 +11,7 @@ import { Link, routes } from "wasp/client/router";
 import { api } from "wasp/client/api";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -25,11 +25,12 @@ import { Label } from "../client/components/ui/label";
 import { ToastAction } from "../client/components/ui/toast";
 import { toast } from "../client/hooks/use-toast";
 import { cn } from "../client/utils";
-import type {
-  GeneratedSchedule,
-  Task as ScheduleTask,
-  TaskItem,
-  TaskPriority,
+import {
+  generatedScheduleSchema,
+  type GeneratedSchedule,
+  type Task as ScheduleTask,
+  type TaskItem,
+  type TaskPriority,
 } from "./schedule";
 
 export function DemoAppPage() {
@@ -129,9 +130,29 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [quota, setQuota] = useState<{
+    remaining: number;
+    dailyLimit: number;
+  } | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
+
+  const refreshQuota = async () => {
+    try {
+      const payload = await api.get("/ai/quota").json<{
+        remaining: number;
+        dailyLimit: number;
+      }>();
+      setQuota(payload);
+    } catch {
+      setQuota(null);
+    }
+  };
+
+  useEffect(() => {
+    void refreshQuota();
+  }, []);
 
   const handleSubmit = async () => {
     try {
@@ -147,25 +168,39 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
-      const response = await api
+      const payload = await api
         .post("/ai/generate-schedule", {
           json: { hours: todaysHours, requestId: crypto.randomUUID() },
         })
-        .json<GeneratedSchedule>();
-      if (response) {
-        setResponse(response);
+        .json();
+      const parsed = generatedScheduleSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("AI 返回的排程格式不正确，请稍后重试。");
       }
+      setResponse(parsed.data);
     } catch (err) {
-      const statusCode =
-        err &&
-        typeof err === "object" &&
-        "response" in err &&
-        err.response instanceof Response
-          ? err.response.status
+      const httpError =
+        err && typeof err === "object" && "response" in err
+          ? (err as { response?: Response; message?: string })
           : undefined;
+      const statusCode = httpError?.response?.status;
+      let description = "生成排程失败，请稍后重试。";
+      if (httpError?.response) {
+        try {
+          const body = (await httpError.response.clone().json()) as {
+            message?: string;
+          };
+          if (body?.message) description = body.message;
+        } catch {
+          if (err instanceof Error && err.message) description = err.message;
+        }
+      } else if (err instanceof Error && err.message) {
+        description = err.message;
+      }
       if (statusCode === 429) {
         toast({
           title: "AI 配额已用完或请求过于频繁",
+          description,
           style: {
             minWidth: "400px",
           },
@@ -182,14 +217,14 @@ function NewTaskForm({
         });
       } else {
         toast({
-          title: "Error",
-          description:
-            err instanceof Error ? err.message : "Something went wrong",
+          title: "无法生成排程",
+          description,
           variant: "destructive",
         });
       }
     } finally {
       setIsPlanGenerating(false);
+      void refreshQuota();
     }
   };
 
@@ -256,6 +291,11 @@ function NewTaskForm({
                   onChange={(e) => setTodaysHours(+e.currentTarget.value)}
                 />
               </div>
+              {quota && (
+                <p className="text-muted-foreground text-sm">
+                  {`Today's free AI calls remaining: ${quota.remaining} / ${quota.dailyLimit}`}
+                </p>
+              )}
             </div>
           </div>
         ) : (
@@ -373,29 +413,21 @@ function Todo({ id, isDone, description, time }: TodoProps) {
 }
 
 function Schedule({ schedule }: { schedule: GeneratedSchedule }) {
+  const tasks = Array.isArray(schedule.tasks) ? [...schedule.tasks] : [];
+  const taskItems = Array.isArray(schedule.taskItems) ? schedule.taskItems : [];
+  const priorityOrder: TaskPriority[] = ["low", "medium", "high"];
+  tasks.sort(
+    (a, b) =>
+      priorityOrder.indexOf(b.priority) - priorityOrder.indexOf(a.priority),
+  );
+
   return (
     <div className="flex flex-col gap-6 py-6" data-testid="schedule">
       <div className="space-y-4">
-        {schedule.tasks ? (
-          schedule.tasks
-            .map((task) => (
-              <TaskCard
-                key={task.name}
-                task={task}
-                taskItems={schedule.taskItems}
-              />
-            ))
-            .sort((a, b) => {
-              const priorityOrder: TaskPriority[] = ["low", "medium", "high"];
-              if (a.props.task.priority && b.props.task.priority) {
-                return (
-                  priorityOrder.indexOf(b.props.task.priority) -
-                  priorityOrder.indexOf(a.props.task.priority)
-                );
-              } else {
-                return 0;
-              }
-            })
+        {tasks.length > 0 ? (
+          tasks.map((task) => (
+            <TaskCard key={task.name} task={task} taskItems={taskItems} />
+          ))
         ) : (
           <div className="text-muted-foreground text-center">
             OpenAI didn't return any Tasks. Try again.
@@ -456,9 +488,10 @@ function TaskCardItem({ description, time }: TaskItem) {
   const [isDone, setIsDone] = useState<boolean>(false);
 
   const formattedTime = useMemo(() => {
-    if (time === 0) return "0min";
-    const hours = Math.floor(time);
-    const minutes = Math.round((time - hours) * 60);
+    const numericTime = Number(time);
+    if (!Number.isFinite(numericTime) || numericTime === 0) return "0min";
+    const hours = Math.floor(numericTime);
+    const minutes = Math.round((numericTime - hours) * 60);
 
     const parts: string[] = [];
     if (hours > 0) parts.push(`${hours}hr`);

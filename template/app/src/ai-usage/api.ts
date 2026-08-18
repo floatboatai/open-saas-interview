@@ -7,9 +7,10 @@ import type {
 } from "wasp/server/api";
 import { env, HttpError, prisma } from "wasp/server";
 import * as z from "zod";
+import { callLogWhere, requireAdmin, requireUser } from "./access";
 import { generateScheduleWithGpt } from "./generateSchedule";
+import { AiUsageRedisError } from "./errors";
 import {
-  AiUsageRedisError,
   checkRateLimit,
   claimIdempotency,
   completeIdempotency,
@@ -21,7 +22,7 @@ import {
 } from "./redis";
 
 const generateInputSchema = z.object({
-  hours: z.number().min(1).max(24),
+  hours: z.coerce.number().min(1).max(24),
   requestId: z.string().uuid(),
 });
 
@@ -31,16 +32,16 @@ const paginationSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-function requireUser(user: { id: string; isAdmin: boolean } | undefined) {
-  if (!user) throw new HttpError(401, "请先登录后再使用 AI 功能。");
-  return user;
+function requireUserOrThrow(user: { id: string; isAdmin: boolean } | undefined) {
+  const result = requireUser(user);
+  if (!result.ok) throw new HttpError(result.status, result.message);
+  return result.user;
 }
 
-function requireAdmin(user: { id: string; isAdmin: boolean } | undefined) {
-  const authenticatedUser = requireUser(user);
-  if (!authenticatedUser.isAdmin)
-    throw new HttpError(403, "只有管理员可以执行此操作。");
-  return authenticatedUser;
+function requireAdminOrThrow(user: { id: string; isAdmin: boolean } | undefined) {
+  const result = requireAdmin(user);
+  if (!result.ok) throw new HttpError(result.status, result.message);
+  return result.user;
 }
 
 function clientIp(request: {
@@ -61,6 +62,10 @@ function sendError(
     response.status(error.statusCode).json({ message: error.message });
     return;
   }
+  if (error instanceof z.ZodError) {
+    response.status(400).json({ message: "请求参数无效。" });
+    return;
+  }
   if (error instanceof AiUsageRedisError) {
     response
       .status(503)
@@ -77,7 +82,7 @@ export const generateProtectedSchedule: GenerateProtectedSchedule<
   z.infer<typeof generateInputSchema>
 > = async (req, res, context) => {
   try {
-    const user = requireUser(context.user);
+    const user = requireUserOrThrow(context.user);
     const { hours, requestId } = generateInputSchema.parse(req.body);
     const idempotency = await claimIdempotency(user.id, requestId);
     if (idempotency.state === "completed") {
@@ -155,7 +160,7 @@ export const generateProtectedSchedule: GenerateProtectedSchedule<
 
 export const getAiQuota: GetAiQuota = async (_req, res, context) => {
   try {
-    const user = requireUser(context.user);
+    const user = requireUserOrThrow(context.user);
     res.json({
       remaining: await getRemainingQuota(user.id),
       dailyLimit: env.AI_DAILY_FREE_QUOTA,
@@ -167,17 +172,20 @@ export const getAiQuota: GetAiQuota = async (_req, res, context) => {
 
 export const getAiCallLogs: GetAiCallLogs = async (req, res, context) => {
   try {
-    const user = requireUser(context.user);
+    const user = requireUserOrThrow(context.user);
     const { page, pageSize } = paginationSchema.parse(req.query);
-    const where = user.isAdmin ? {} : { userId: user.id };
+    const where = callLogWhere(user);
     const [logs, total] = await prisma.$transaction([
-      context.entities.AiCallLog.findMany({
+      prisma.aiCallLog.findMany({
         where,
         orderBy: { createdAt: "desc" },
         skip: (page - 1) * pageSize,
         take: pageSize,
+        include: {
+          user: { select: { email: true, username: true } },
+        },
       }),
-      context.entities.AiCallLog.count({ where }),
+      prisma.aiCallLog.count({ where }),
     ]);
     res.json({ logs, total });
   } catch (error) {
@@ -191,7 +199,7 @@ export const adminSetAiQuota: AdminSetAiQuota<
   z.infer<typeof quotaInputSchema>
 > = async (req, res, context) => {
   try {
-    requireAdmin(context.user);
+    requireAdminOrThrow(context.user);
     const { remaining } = quotaInputSchema.parse(req.body);
     const target = await context.entities.User.findUnique({
       where: { id: req.params.userId },

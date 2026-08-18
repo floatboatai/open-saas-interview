@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getUtc8Day, getUtcMinute } from "./time";
+import { getUtc8Day, getUtcMinute, previousUtcMinute, slidingWindowCount } from "./time";
 
 describe("getUtc8Day", () => {
   it("按 Asia/Shanghai 日历日生成 date，并给出到次日零点的 TTL", () => {
@@ -30,5 +30,21 @@ describe("getUtcMinute", () => {
   it("整分时 TTL 回退为 60 秒", () => {
     const now = new Date("2026-08-17T12:34:00.000Z");
     expect(getUtcMinute(now).ttlSeconds).toBe(60);
+  });
+});
+
+describe("previousUtcMinute", () => {
+  it("跨小时回退到上一分钟", () => {
+    expect(previousUtcMinute("2026-08-17T13:00")).toBe("2026-08-17T12:59");
+  });
+});
+
+describe("slidingWindowCount", () => {
+  it("分钟开始时上一分钟计数全部计入", () => {
+    expect(slidingWindowCount(1, 5, 60)).toBe(6);
+  });
+
+  it("分钟结束时上一分钟计数权重接近 0", () => {
+    expect(slidingWindowCount(4, 5, 1)).toBeCloseTo(4 + 5 / 60);
   });
 });

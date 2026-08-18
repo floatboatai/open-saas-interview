@@ -1,56 +1,36 @@
 import { createClient } from "redis";
 import { env } from "wasp/server";
-import { getUtc8Day, getUtcMinute } from "./time";
+import { AiUsageRedisError, guardRedis } from "./errors";
+import {
+  type AiUsageLimits,
+  type AiUsageRedis,
+  checkRateLimitOn,
+  claimIdempotencyOn,
+  completeIdempotencyOn,
+  consumeQuotaOn,
+  getRemainingQuotaOn,
+  releaseIdempotencyOn,
+  restoreQuotaOn,
+  setRemainingQuotaOn,
+} from "./store";
 
-const IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
-const PROCESSING_TTL_SECONDS = 5 * 60;
-// 单个 Lua 脚本完成初始化、额度判断和扣减，避免并发请求之间出现竞态条件。
-const QUOTA_CONSUME_SCRIPT = `
-local quota = redis.call('GET', KEYS[1])
-if not quota then
-  redis.call('SET', KEYS[1], ARGV[1] - 1, 'EX', ARGV[2])
-  return ARGV[1] - 1
-end
-if tonumber(quota) <= 0 then
-  return -1
-end
-return redis.call('DECR', KEYS[1])
-`;
+export { AiUsageRedisError } from "./errors";
+export type { IdempotencyState } from "./store";
 
 let client: ReturnType<typeof createClient> | undefined;
-let connection: Promise<ReturnType<typeof createClient>> | undefined;
+let connection:
+  | Promise<ReturnType<typeof createClient> & AiUsageRedis>
+  | undefined;
 
-export class AiUsageRedisError extends Error {
-  constructor(cause: unknown) {
-    super(
-      "AI usage protection is temporarily unavailable. Please try again later.",
-      {
-        cause,
-      },
-    );
-    this.name = "AiUsageRedisError";
-  }
-}
-
-export type IdempotencyState =
-  | { state: "claimed" }
-  | { state: "completed"; result: string }
-  | { state: "processing" };
-
-function quotaKey(userId: string, date: string) {
-  return `quota:${userId}:${date}`;
-}
-
-function rateKey(userId: string, minute: string) {
-  return `rate:${userId}:${minute}`;
-}
-
-function idempotencyKey(userId: string, requestId: string) {
-  return `idempotency:${userId}:${requestId}`;
+function limits(): AiUsageLimits {
+  return {
+    dailyQuota: env.AI_DAILY_FREE_QUOTA,
+    rateLimitPerMinute: env.AI_RATE_LIMIT_PER_MINUTE,
+  };
 }
 
 async function getClient() {
-  if (client?.isOpen) return client;
+  if (client?.isOpen) return client as typeof client & AiUsageRedis;
   if (!connection) {
     const nextClient = createClient({ url: env.REDIS_URL });
     nextClient.on("error", (error) =>
@@ -58,7 +38,7 @@ async function getClient() {
     );
     connection = nextClient.connect().then(() => {
       client = nextClient;
-      return nextClient;
+      return nextClient as typeof nextClient & AiUsageRedis;
     });
   }
 
@@ -70,89 +50,34 @@ async function getClient() {
   }
 }
 
-async function withRedis<T>(
-  operation: (redis: Awaited<ReturnType<typeof getClient>>) => Promise<T>,
+export async function withRedis<T>(
+  operation: (redis: AiUsageRedis) => Promise<T>,
 ) {
-  try {
-    return await operation(await getClient());
-  } catch (error) {
-    if (error instanceof AiUsageRedisError) throw error;
-    throw new AiUsageRedisError(error);
-  }
+  return guardRedis(async () => operation(await getClient()));
 }
 
 export async function getRemainingQuota(userId: string) {
-  return withRedis(async (redis) => {
-    const day = getUtc8Day();
-    const remaining = await redis.get(quotaKey(userId, day.date));
-    return remaining === null ? env.AI_DAILY_FREE_QUOTA : Number(remaining);
-  });
+  return withRedis((redis) => getRemainingQuotaOn(redis, limits(), userId));
 }
 
 export async function consumeQuota(userId: string) {
-  return withRedis(async (redis) => {
-    const day = getUtc8Day();
-    const remaining = Number(
-      await redis.eval(QUOTA_CONSUME_SCRIPT, {
-        keys: [quotaKey(userId, day.date)],
-        arguments: [String(env.AI_DAILY_FREE_QUOTA), String(day.ttlSeconds)],
-      }),
-    );
-    return remaining;
-  });
+  return withRedis((redis) => consumeQuotaOn(redis, limits(), userId));
 }
 
 export async function restoreQuota(userId: string) {
-  return withRedis(async (redis) => {
-    const day = getUtc8Day();
-    const key = quotaKey(userId, day.date);
-    const pipeline = redis.multi();
-    pipeline.incr(key);
-    pipeline.expire(key, day.ttlSeconds, "NX");
-    await pipeline.exec();
-  });
+  return withRedis((redis) => restoreQuotaOn(redis, userId));
 }
 
 export async function setRemainingQuota(userId: string, remaining: number) {
-  return withRedis(async (redis) => {
-    const day = getUtc8Day();
-    await redis.set(quotaKey(userId, day.date), String(remaining), {
-      EX: day.ttlSeconds,
-    });
-  });
+  return withRedis((redis) => setRemainingQuotaOn(redis, userId, remaining));
 }
 
 export async function checkRateLimit(userId: string) {
-  return withRedis(async (redis) => {
-    // 按分钟分桶的滑动计数窗口：INCR 原子累加，首次写入时设置到分钟结束的 TTL。
-    const window = getUtcMinute();
-    const key = rateKey(userId, window.minute);
-    const requests = await redis.incr(key);
-    if (requests === 1) await redis.expire(key, window.ttlSeconds);
-    return {
-      allowed: requests <= env.AI_RATE_LIMIT_PER_MINUTE,
-      retryAfterSeconds: window.ttlSeconds,
-    };
-  });
+  return withRedis((redis) => checkRateLimitOn(redis, limits(), userId));
 }
 
-export async function claimIdempotency(
-  userId: string,
-  requestId: string,
-): Promise<IdempotencyState> {
-  return withRedis(async (redis) => {
-    const key = idempotencyKey(userId, requestId);
-    const claimed = await redis.set(key, "PROCESSING", {
-      NX: true,
-      EX: PROCESSING_TTL_SECONDS,
-    });
-    if (claimed === "OK") return { state: "claimed" };
-
-    const value = await redis.get(key);
-    if (value?.startsWith("COMPLETED:"))
-      return { state: "completed", result: value.slice("COMPLETED:".length) };
-    return { state: "processing" };
-  });
+export async function claimIdempotency(userId: string, requestId: string) {
+  return withRedis((redis) => claimIdempotencyOn(redis, userId, requestId));
 }
 
 export async function completeIdempotency(
@@ -160,15 +85,11 @@ export async function completeIdempotency(
   requestId: string,
   result: string,
 ) {
-  return withRedis(async (redis) => {
-    await redis.set(idempotencyKey(userId, requestId), `COMPLETED:${result}`, {
-      EX: IDEMPOTENCY_TTL_SECONDS,
-    });
-  });
+  return withRedis((redis) =>
+    completeIdempotencyOn(redis, userId, requestId, result),
+  );
 }
 
 export async function releaseIdempotency(userId: string, requestId: string) {
-  return withRedis(async (redis) => {
-    await redis.del(idempotencyKey(userId, requestId));
-  });
+  return withRedis((redis) => releaseIdempotencyOn(redis, userId, requestId));
 }
