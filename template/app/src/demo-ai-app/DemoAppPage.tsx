@@ -149,6 +149,9 @@ function NewTaskForm({
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        // A fresh key per logical request lets the server deduplicate repeated
+        // submissions (e.g. retries) without calling OpenAI twice.
+        idempotencyKey: crypto.randomUUID(),
       });
       if (response) {
         setResponse(response);

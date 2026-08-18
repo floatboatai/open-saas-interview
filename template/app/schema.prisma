@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiUsageLogs               AiUsageLog[]
 }
 
 model GptResponse {
@@ -108,4 +109,37 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AiUsageLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  // Which operation triggered the AI call, e.g. "generateGptResponse".
+  operation                 String
+  // The OpenAI model that was called.
+  model                     String
+  // Lifecycle of the call: "pending" -> "success" | "error".
+  // A "pending" record is used as the idempotency claim and should only ever
+  // exist while a request is in flight.
+  status                    String          @default("pending")
+
+  promptTokens              Int?
+  completionTokens          Int?
+  estimatedCostUsd          Float?
+  latencyMs                 Int?
+  errorMessage              String?
+
+  // Uniquely identifies a logical request. Client-supplied when possible,
+  // otherwise derived from a hash of the user + operation + payload. Used to
+  // deduplicate concurrent or repeated calls and to replay cached results.
+  idempotencyKey            String          @unique
+  // The serialized OpenAI response, stored so an idempotent replay can return
+  // the original result without calling OpenAI again.
+  responseContent           String?
+
+  @@index([userId, createdAt])
 }

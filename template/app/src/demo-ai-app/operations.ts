@@ -1,4 +1,4 @@
-import type { PrismaPromise } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
 import { env, HttpError, prisma } from "wasp/server";
@@ -14,12 +14,24 @@ import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
+import {
+  buildIdempotencyKey,
+  estimateCostUsd,
+  RATE_LIMIT_MAX_CALLS_PER_WINDOW,
+  RATE_LIMIT_WINDOW_MS,
+} from "./usage";
 
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+
+const OPENAI_MODEL = "gpt-3.5-turbo";
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
   hours: z.number(),
+  // Optional client-provided idempotency key. When absent we derive one from
+  // the user + operation + payload so repeated identical requests are still
+  // deduplicated within the dedup window.
+  idempotencyKey: z.string().max(128).optional(),
 });
 
 type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
@@ -35,10 +47,9 @@ export const generateGptResponse: GenerateGptResponse<
     );
   }
 
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
-    generateGptResponseInputSchema,
-    rawArgs,
-  );
+  const { hours, idempotencyKey: clientIdempotencyKey } =
+    ensureArgsSchemaOrThrowHttpError(generateGptResponseInputSchema, rawArgs);
+
   const tasks = await context.entities.Task.findMany({
     where: {
       user: {
@@ -47,53 +58,156 @@ export const generateGptResponse: GenerateGptResponse<
     },
   });
 
-  console.log("Calling open AI api");
-  const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-  if (generatedSchedule === null) {
+  const idempotencyKey =
+    clientIdempotencyKey ??
+    buildIdempotencyKey(context.user.id, "generateGptResponse", {
+      hours,
+      tasks: tasks.map(({ id, description, time }) => ({
+        id,
+        description,
+        time,
+      })),
+    });
+
+  const isSubscribed = isUserSubscribed(context.user);
+
+  // 1. Sliding-window rate limit. We count every attempt (pending, success, and
+  // error records) so in-flight requests also consume budget and a burst of
+  // concurrent calls can't slip past a completed-only counter.
+  const recentCalls = await context.entities.AiUsageLog.count({
+    where: {
+      userId: context.user.id,
+      createdAt: { gte: new Date(Date.now() - RATE_LIMIT_WINDOW_MS) },
+    },
+  });
+  const rateLimit = isSubscribed
+    ? RATE_LIMIT_MAX_CALLS_PER_WINDOW.subscribed
+    : RATE_LIMIT_MAX_CALLS_PER_WINDOW.unsubscribed;
+  if (recentCalls >= rateLimit) {
+    throw new HttpError(
+      429,
+      `Rate limit exceeded. You can make up to ${rateLimit} AI requests per ${
+        RATE_LIMIT_WINDOW_MS / 1000
+      } seconds.`,
+    );
+  }
+
+  // 2. Atomically reserve a credit for users without an active subscription.
+  // `updateMany` with a `credits: { gt: 0 }` guard turns the check-then-decrement
+  // into a single atomic statement, so concurrent requests can't both observe
+  // a positive balance and drive it negative.
+  let creditReserved = false;
+  if (!isSubscribed) {
+    const reservation = await context.entities.User.updateMany({
+      where: { id: context.user.id, credits: { gt: 0 } },
+      data: { credits: { decrement: 1 } },
+    });
+    if (reservation.count === 0) {
+      throw new HttpError(
+        402,
+        "User has no subscription and is out of credits",
+      );
+    }
+    creditReserved = true;
+  }
+
+  // 3. Idempotency claim: atomically create the usage record with the unique
+  // key *before* calling OpenAI. A duplicate (concurrent or repeated) request
+  // hits the unique constraint and replays the original result instead.
+  try {
+    await context.entities.AiUsageLog.create({
+      data: {
+        user: { connect: { id: context.user.id } },
+        operation: "generateGptResponse",
+        model: OPENAI_MODEL,
+        status: "pending",
+        idempotencyKey,
+      },
+    });
+  } catch (err) {
+    if (creditReserved) {
+      await refundCredit(context.user.id);
+    }
+    if (isUniqueConstraintError(err)) {
+      return replayIdempotentResponse(idempotencyKey);
+    }
+    throw err;
+  }
+
+  // 4. Call OpenAI now that quota, rate limit, and idempotency are satisfied.
+  const startedAt = Date.now();
+  let result: Awaited<ReturnType<typeof generateScheduleWithGpt>>;
+  try {
+    result = await generateScheduleWithGpt(tasks, hours);
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    await finalizeAiUsageError(
+      idempotencyKey,
+      latencyMs,
+      err instanceof Error ? err.message : "Unknown OpenAI error",
+    );
+    if (creditReserved) {
+      await refundCredit(context.user.id);
+    }
     throw new HttpError(
       500,
       "Encountered a problem in communication with OpenAI",
     );
   }
 
+  const generatedSchedule = result.schedule;
+  if (generatedSchedule === null) {
+    const latencyMs = Date.now() - startedAt;
+    await finalizeAiUsageError(
+      idempotencyKey,
+      latencyMs,
+      "OpenAI returned no schedule",
+    );
+    if (creditReserved) {
+      await refundCredit(context.user.id);
+    }
+    throw new HttpError(
+      500,
+      "Encountered a problem in communication with OpenAI",
+    );
+  }
+
+  const latencyMs = Date.now() - startedAt;
+  const { promptTokens, completionTokens } = result.usage;
+
+  // 5. Persist the domain result and finalize the usage log atomically.
   const createResponse = context.entities.GptResponse.create({
     data: {
       user: { connect: { id: context.user.id } },
       content: JSON.stringify(generatedSchedule),
     },
   });
+  const finalizeLog = context.entities.AiUsageLog.update({
+    where: { idempotencyKey },
+    data: {
+      status: "success",
+      promptTokens,
+      completionTokens,
+      estimatedCostUsd: estimateCostUsd(
+        OPENAI_MODEL,
+        promptTokens,
+        completionTokens,
+      ),
+      latencyMs,
+      responseContent: JSON.stringify(generatedSchedule),
+    },
+  });
 
-  const transactions: PrismaPromise<GptResponse | User>[] = [createResponse];
-
-  // We decrement the credits for users without an active subscription
-  // after using up tokens to get a daily plan from Chat GPT.
-  //
-  // This way, users don't feel cheated if something goes wrong.
-  // On the flipside, users can theoretically abuse this and spend more
-  // credits than they have, but the damage should be pretty limited.
-  //
-  // Think about which option you prefer for your app and edit the code accordingly.
-  if (!isUserSubscribed(context.user)) {
-    if (context.user.credits > 0) {
-      const decrementCredit = context.entities.User.update({
-        where: { id: context.user.id },
-        data: {
-          credits: {
-            decrement: 1,
-          },
-        },
-      });
-      transactions.push(decrementCredit);
-    } else {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
+  try {
+    await prisma.$transaction([createResponse, finalizeLog]);
+  } catch (err) {
+    // Persistence failed after we already spent OpenAI money. Refund so the
+    // user isn't charged for a result we couldn't store.
+    if (creditReserved) {
+      await refundCredit(context.user.id);
     }
+    throw err;
   }
-
-  console.log("Decrementing credits and saving response");
-  await prisma.$transaction(transactions);
 
   return generatedSchedule;
 };
@@ -102,6 +216,49 @@ function isUserSubscribed(user: User) {
   return (
     user.subscriptionStatus === SubscriptionStatus.Active ||
     user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
+  );
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
+  );
+}
+
+async function refundCredit(userId: string): Promise<void> {
+  await prisma.user.update({
+    where: { id: userId },
+    data: { credits: { increment: 1 } },
+  });
+}
+
+async function finalizeAiUsageError(
+  idempotencyKey: string,
+  latencyMs: number,
+  errorMessage: string,
+): Promise<void> {
+  await prisma.aiUsageLog.update({
+    where: { idempotencyKey },
+    data: {
+      status: "error",
+      latencyMs,
+      errorMessage,
+    },
+  });
+}
+
+async function replayIdempotentResponse(
+  idempotencyKey: string,
+): Promise<GeneratedSchedule> {
+  const existing = await prisma.aiUsageLog.findUnique({
+    where: { idempotencyKey },
+  });
+  if (existing?.status === "success" && existing.responseContent) {
+    return generatedScheduleSchema.parse(JSON.parse(existing.responseContent));
+  }
+  throw new HttpError(
+    409,
+    "A request with this idempotency key is already in progress",
   );
 }
 
@@ -240,17 +397,22 @@ export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
 };
 //#endregion
 
+type GptScheduleResult = {
+  schedule: GeneratedSchedule | null;
+  usage: { promptTokens: number; completionTokens: number };
+};
+
 async function generateScheduleWithGpt(
   tasks: Task[],
   hours: number,
-): Promise<GeneratedSchedule | null> {
+): Promise<GptScheduleResult> {
   const parsedTasks = tasks.map(({ description, time }) => ({
     description,
     time,
   }));
 
   const completion = await openAi.chat.completions.create({
-    model: "gpt-3.5-turbo", // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: OPENAI_MODEL, // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
     messages: [
       {
         role: "system",
@@ -287,7 +449,16 @@ async function generateScheduleWithGpt(
     (call) => call.type === "function",
   )?.function.arguments;
 
-  return gptResponse !== undefined
-    ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
-    : null;
+  const schedule =
+    gptResponse !== undefined
+      ? generatedScheduleSchema.parse(JSON.parse(gptResponse))
+      : null;
+
+  return {
+    schedule,
+    usage: {
+      promptTokens: completion.usage?.prompt_tokens ?? 0,
+      completionTokens: completion.usage?.completion_tokens ?? 0,
+    },
+  };
 }
