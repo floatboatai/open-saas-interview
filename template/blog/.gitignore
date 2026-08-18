@@ -1,3 +1,6 @@
 node_modules/
 .astro/
 dist/
+
+# SEO pipeline snapshot (sitemap diff for IndexNow)
+.seo-cache/

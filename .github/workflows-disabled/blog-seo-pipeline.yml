@@ -1,0 +1,96 @@
+# Reference pipeline for the template blog's SEO workflow.
+#
+# Lives in `workflows-disabled/` like the rest of this repo's workflows: it is
+# meant to be copied into a generated project's `.github/workflows/`, where the
+# blog is actually deployed.
+#
+# Pull requests get the audit only. Pushes to `main` deploy first and *then*
+# notify search engines, so URLs are only submitted once they are live.
+name: Blog SEO Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "template/blog/**"
+  pull_request:
+    paths:
+      - "template/blog/**"
+
+defaults:
+  run:
+    working-directory: ./template/blog
+
+jobs:
+  audit:
+    name: Build & audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: template/blog/package-lock.json
+
+      - run: npm ci
+
+      # `npm run build` runs `astro check`, the build and `seo:audit`.
+      # The audit fails on errors (missing canonical, duplicate descriptions,
+      # dangling sitemap entries) and only warns on soft signals.
+      - name: Build and audit
+        run: npm run build
+        env:
+          PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
+
+      - name: Upload SEO report
+        if: always()
+        run: npm run seo:audit -- --json > seo-report.json || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seo-report
+          path: template/blog/seo-report.json
+
+  notify:
+    name: Notify search engines
+    needs: audit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: template/blog/package-lock.json
+
+      - run: npm ci
+
+      # The snapshot of the previously submitted sitemap. Restoring it is what
+      # makes the notification incremental; if the cache misses, the script
+      # falls back to submitting every URL once instead of skipping the deploy.
+      - name: Restore sitemap snapshot
+        uses: actions/cache@v4
+        with:
+          path: template/blog/.seo-cache
+          key: seo-sitemap-snapshot-${{ github.sha }}
+          restore-keys: seo-sitemap-snapshot-
+
+      - name: Build
+        run: npm run build
+        env:
+          PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+
+      # Runs after the deploy step of your own pipeline. A failed ping is logged
+      # but does not fail the workflow: the content is already live.
+      - name: Submit changed URLs to IndexNow
+        run: npm run seo:notify
+        env:
+          PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}

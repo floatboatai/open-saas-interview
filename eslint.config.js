@@ -70,6 +70,12 @@ export default tseslint.config(
         console: "readonly",
         __dirname: "readonly",
         __filename: "readonly",
+        // Web APIs available in Node 18+.
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        fetch: "readonly",
+        Response: "readonly",
+        Request: "readonly",
       },
     },
   },
