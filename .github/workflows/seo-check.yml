@@ -1,0 +1,35 @@
+name: Blog SEO Check
+
+# Runs the zero-dependency SEO audit checker on the Astro blog.
+# Gate blog content/SEO changes without blocking on unrelated files.
+
+on:
+  push:
+    paths:
+      - "template/blog/**"
+  pull_request:
+    paths:
+      - "template/blog/**"
+
+jobs:
+  seo:
+    name: Run SEO audit
+    runs-on: ubuntu-latest
+    # The blog is plain Astro and does not need the Node 24 toolchain the Wasp
+    # app requires; pin Node 20 LTS to keep CI fast and avoid unrelated toolchain issues.
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: ./template/blog
+        run: npm ci
+
+      - name: Run SEO check
+        working-directory: ./template/blog
+        run: npm run seo:check
