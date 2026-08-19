@@ -19,8 +19,11 @@ if (imageExists) {
   )
 }
 
-const { title, id, entry } = Astro.props
-const pageDesc = entry?.data?.description
+const { id, entry, data } = Astro.props
+// Starlight passes the page title via `data.title` (not a top-level `title` prop),
+// so source it from there and fall back to the content entry if needed.
+const title = data?.title ?? entry?.data?.title ?? ""
+const pageDesc = entry?.data?.description ?? data?.description
 const metaDescription = pageDesc ?? "Documentation for your SaaS."
 const isBlogPost = id.startsWith('blog/')
 const jsonLd = isBlogPost

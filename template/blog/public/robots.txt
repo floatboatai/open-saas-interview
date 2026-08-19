@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://open-saas.sh/sitemap-index.xml
+Sitemap: https://your-site.com/sitemap-index.xml
