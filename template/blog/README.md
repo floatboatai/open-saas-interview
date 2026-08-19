@@ -51,3 +51,24 @@ All commands are run from the root of the project, from a terminal:
 ## 👀 Want to learn more?
 
 Check out [Starlight’s docs](https://starlight.astro.build/), read [the Astro documentation](https://docs.astro.build), or jump into the [Astro Discord server](https://astro.build/chat).
+
+## 🔍 SEO 检查器与 CI 守门
+
+本博客内置一个**零依赖**的 SEO 审计脚本 `scripts/seo-check.mjs`，覆盖 `title` / `description` / `H1` / `H2` / `canonical` / 图片 `alt` / 内链等检查项；`error` 级问题会让脚本以退出码 `1` 失败（CI 即变红），`warn` / `info` 不阻断。
+
+本地运行：
+
+```bash
+npm install
+npm run seo:check
+```
+
+**CI 守门**：`.github/workflows/seo-check.yml` 在 `template/blog/**` 有改动时（push 或 PR）自动运行该检查。PR 上出现的 status check 名称是 **`Run SEO audit`**（注意：这是 job 名，不是 workflow 文件名 `Blog SEO Check`）。
+
+把该 check 设为「合并前必须通过」的分支保护效果如下（目标分支 `main` → Require status checks to pass before merging → 勾选 `Run SEO audit`）：
+
+![Blog SEO Check 设为 required status check](images/seo-check-branch-protection.png)
+
+> 提示：图中必选的 check 名为 `Run SEO audit`，与 workflow 文件名 `Blog SEO Check` 不同——GitHub 在 PR 上以 **job 名** 作为 check 名。把 workflow 设为 required 时请用 job 名搜索。
+
+检查项明细与退出码约定见文档页：[SEO 检查器使用说明](src/content/docs/guides/seo-check.md)。
