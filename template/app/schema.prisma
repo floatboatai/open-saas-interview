@@ -39,6 +39,42 @@ model GptResponse {
   content                   String
 }
 
+// Tracks every LLM call so we can enforce a daily cost budget (abuse control)
+// and attribute spend per user. Estimated cost is in cents (Float) so we can
+// keep fractional cents without a money type.
+//
+// `idempotencyKey` + `@@unique([userId, idempotencyKey])` blocks duplicate
+// identical calls at the DB level (防重复调用). `status` is "pending" while the
+// call is in flight, "success" once recorded.
+model AiUsage {
+  id                  String   @id @default(uuid())
+  createdAt           DateTime @default(now())
+
+  user                User     @relation(fields: [userId], references: [id])
+  userId              String
+
+  idempotencyKey      String
+  kind                String // "schedule" | "optimize"
+  model               String
+  status              String   @default("success") // "pending" | "success"
+  promptTokens        Int      @default(0)
+  completionTokens    Int      @default(0)
+  totalTokens         Int      @default(0)
+  estimatedCostCents  Float    @default(0)
+
+  @@unique([userId, idempotencyKey])
+}
+
+// Per-user rolling counters for atomic rate limiting + daily budget.
+// `windowStart`/`requestCount` reset every minute; `dayStart`/`spentCents` daily.
+model AiQuota {
+  userId        String   @id
+  windowStart   DateTime
+  requestCount  Int      @default(0)
+  dayStart      DateTime
+  spentCents    Int      @default(0)
+}
+
 model Task {
   id                        String          @id @default(uuid())
   createdAt                 DateTime        @default(now())
