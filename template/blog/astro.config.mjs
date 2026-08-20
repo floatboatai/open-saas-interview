@@ -1,12 +1,15 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import starlightBlog from "starlight-blog";
+import sitemap from "@astrojs/sitemap";
 
 import tailwind from "@astrojs/tailwind";
 
 // https://astro.build/config
 export default defineConfig({
-  site: "https://your-site.com",
+  // `site` is required by @astrojs/sitemap to emit absolute URLs. Override it
+  // per environment (e.g. PUBLIC_SITE_URL in the GitHub Actions workflow).
+  site: process.env.PUBLIC_SITE_URL ?? "https://your-site.com",
   trailingSlash: "always",
   integrations: [
     starlight({
@@ -85,6 +88,7 @@ export default defineConfig({
         }),
       ],
     }),
+    sitemap(),
     tailwind({ applyBaseStyles: false }),
   ],
 });

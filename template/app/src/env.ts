@@ -5,6 +5,7 @@ import { googleAnalyticsEnvSchema, plausibleEnvSchema } from "./analytics/env";
 import { authEnvSchema } from "./auth/env";
 import { demoAiAppEnvSchema } from "./demo-ai-app/env";
 import { fileUploadEnvSchema } from "./file-upload/env";
+import { blogRebuildEnvSchema } from "./cms/env";
 import { lemonSqueezyEnvSchema } from "./payment/lemonSqueezy/env";
 import { polarEnvSchema } from "./payment/polar/env";
 import { stripeEnvSchema } from "./payment/stripe/env";
@@ -24,6 +25,7 @@ export const serverEnvValidationSchema = defineEnvValidationSchema(
     ...polarEnvSchema.shape,
     ...demoAiAppEnvSchema.shape,
     ...fileUploadEnvSchema.shape,
+    ...blogRebuildEnvSchema.shape,
     ...plausibleEnvSchema.shape,
     ...googleAnalyticsEnvSchema.shape,
   }),
