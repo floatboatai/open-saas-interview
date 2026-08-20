@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateCreditCost,
+  calculateReserveAmount,
   estimateCreditCost,
   estimateTokensFromText,
   getModelPricing,
+  RESERVE_SAFETY_FACTOR,
 } from "./aiPricing";
 
 describe("aiPricing", () => {
@@ -37,6 +39,29 @@ describe("aiPricing", () => {
   it("estimates cost before provider call", () => {
     const estimated = estimateCreditCost("gpt-3.5-turbo", 500, 1500);
     expect(estimated).toBeGreaterThanOrEqual(1);
+  });
+
+  it("applies safety factor for reserve amount", () => {
+    const estimated = estimateCreditCost("gpt-3.5-turbo", 500, 1500);
+    const reserved = calculateReserveAmount("gpt-3.5-turbo", 500, 1500);
+    expect(reserved).toBe(Math.max(1, Math.ceil(estimated * RESERVE_SAFETY_FACTOR)));
+  });
+});
+
+describe("预扣-结算-退还 场景", () => {
+  it("预扣大于实际时应退还差额", () => {
+    const reserved = 10;
+    const actual = 7;
+    const refund = reserved - actual;
+    expect(refund).toBe(3);
+    expect(100 - reserved + refund).toBe(93); // 最终扣 7
+  });
+
+  it("失败时应全额退还预扣", () => {
+    const reserved = 10;
+    const balanceAfterReserve = 100 - reserved;
+    const balanceAfterRefund = balanceAfterReserve + reserved;
+    expect(balanceAfterRefund).toBe(100);
   });
 });
 

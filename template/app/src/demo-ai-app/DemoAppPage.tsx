@@ -12,7 +12,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -167,6 +167,8 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  // 同一轮生成复用 idempotencyKey，网络超时重试不会重复调用 OpenAI
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -183,9 +185,13 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = crypto.randomUUID();
+    }
+    const idempotencyKey = idempotencyKeyRef.current;
+
     try {
       setIsPlanGenerating(true);
-      const idempotencyKey = crypto.randomUUID();
       const response = await generateGptResponse({
         hours: todaysHours,
         idempotencyKey,
@@ -193,6 +199,8 @@ function NewTaskForm({
       if (response) {
         setResponse(response);
       }
+      // 成功后重置，下次点击生成新 key
+      idempotencyKeyRef.current = null;
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
@@ -224,14 +232,12 @@ function NewTaskForm({
         });
       } else if (statusCode === 409) {
         toast({
-          title: "Duplicate request",
+          title: "请求处理中",
           description:
-            err instanceof Error
-              ? err.message
-              : "This request is already being processed.",
-          variant: "destructive",
+            "相同请求仍在执行，请稍候。网络不稳定时可再次点击重试（将使用同一幂等键）。",
         });
       } else {
+        // 其他错误保留 idempotencyKey，方便用户重试
         toast({
           title: "Error",
           description:

@@ -1,5 +1,8 @@
 import type { AiProviderUsage } from "./types";
 
+/** 预扣安全系数：预扣额度 = 预估成本 × 系数，结算时退还差额 */
+export const RESERVE_SAFETY_FACTOR = 1.2;
+
 export type ModelPricing = {
   inputCreditsPer1kTokens: number;
   outputCreditsPer1kTokens: number;
@@ -56,4 +59,21 @@ export function estimateCreditCost(
     promptTokens,
     completionTokens: estimatedCompletionTokens,
   });
+}
+
+/**
+ * 计算预扣额度 = 预估成本 × 安全系数（向上取整）。
+ * 预扣偏大，结算时通过 REFUND 退还差额，避免平台承担「实际 > 预估」风险。
+ */
+export function calculateReserveAmount(
+  model: string,
+  promptTokens: number,
+  estimatedCompletionTokens: number,
+): number {
+  const estimated = estimateCreditCost(
+    model,
+    promptTokens,
+    estimatedCompletionTokens,
+  );
+  return Math.max(1, Math.ceil(estimated * RESERVE_SAFETY_FACTOR));
 }
