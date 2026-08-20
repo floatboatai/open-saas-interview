@@ -18,12 +18,44 @@ if (imageExists) {
     Astro.site,
   )
 }
+
+const { id, entry, data } = Astro.props
+// Starlight passes the page title via `data.title` (not a top-level `title` prop),
+// so source it from there and fall back to the content entry if needed.
+const title = data?.title ?? entry?.data?.title ?? ""
+const pageDesc = entry?.data?.description ?? data?.description
+const metaDescription = pageDesc ?? "Documentation for your SaaS."
+const isBlogPost = id.startsWith('blog/')
+const jsonLd = isBlogPost
+  ? {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      "headline": title,
+      "description": metaDescription,
+      "image": ogImageUrl.href,
+      "datePublished": entry?.data?.date,
+      "author": { "@type": "Organization", "name": "Your SaaS" },
+    }
+  : {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "Your SaaS",
+      "url": Astro.site?.href,
+    }
 ---
 
-<Default {...Astro.props}><slot /></Default>
+{/* Render Starlight's default <head> (canonical, og:*, description, twitter:card). */}
+<Default {...Astro.props} />
 
+{/* Custom SEO additions MUST be siblings of <Default>, not children — Starlight's
+    Head component does not render a <slot />, so tags placed inside it are dropped. */}
 <!-- Open Graph images. -->
 <meta property="og:image" content={ogImageUrl} />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:image" content={ogImageUrl} />
+
+<meta name="twitter:title" content={title as string} />
+<meta name="twitter:description" content={metaDescription as string} />
+
+<script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
