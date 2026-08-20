@@ -7,6 +7,7 @@ import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" 
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
+import { aiGuardSpec } from "./src/ai-guard/ai-guard.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
 import { head } from "./src/client/head.wasp";
@@ -47,6 +48,7 @@ export default app({
     paymentSpec,
     fileUploadSpec,
     analyticsSpec,
+    aiGuardSpec,
     adminSpec,
   ],
 });
