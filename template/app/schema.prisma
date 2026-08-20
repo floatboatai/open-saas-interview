@@ -109,3 +109,57 @@ model ContactFormMessage {
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
 }
+
+// ─────────────────────────────────────────────────────────────
+// Blog CMS: Post / Author / Tag
+// ─────────────────────────────────────────────────────────────
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Tag {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  name      String   @unique
+  slug      String   @unique
+
+  posts     Post[]
+}
+
+model Author {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  name      String
+  email     String   @unique
+  bio       String   @default("")
+
+  // Optional link to the Wasp user who owns/manages this author identity.
+  user      User?    @relation(fields: [userId], references: [id])
+  userId    String?  @unique
+
+  posts     Post[]
+}
+
+model Post {
+  id          String     @id @default(uuid())
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  title       String
+  slug        String     @unique
+  excerpt     String     @default("")
+  content     String     @default("") // markdown body
+  status      PostStatus @default(DRAFT)
+  publishedAt DateTime?
+
+  author      Author?    @relation(fields: [authorId], references: [id])
+  authorId    String?
+
+  // Implicit many-to-many relation.
+  tags        Tag[]
+}
