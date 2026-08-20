@@ -26,6 +26,83 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiCreditAccount           AiCreditAccount?
+  aiCreditTransactions      AiCreditTransaction[]
+  aiUsages                  AiUsage[]
+}
+
+enum AiUsageStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REJECTED
+}
+
+enum AiCreditTransactionType {
+  INITIAL
+  USAGE
+  REFUND
+  ADMIN_ADJUSTMENT
+  PURCHASE
+}
+
+model AiCreditAccount {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  balance       Int      @default(0)
+  dailyLimit    Int      @default(100)
+  dailyUsed     Int      @default(0)
+  dailyResetAt  DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AiCreditTransaction {
+  id            String                  @id @default(uuid())
+  userId        String
+  amount        Int
+  type          AiCreditTransactionType
+  referenceId   String?
+  balanceBefore Int
+  balanceAfter  Int
+  createdAt     DateTime                @default(now())
+
+  user          User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model AiUsage {
+  id               String        @id @default(uuid())
+  userId           String
+  provider         String
+  model            String
+  action           String
+  requestId        String        @default(uuid())
+  idempotencyKey   String
+  promptHash       String?
+  promptLength     Int           @default(0)
+  promptTokens     Int           @default(0)
+  completionTokens Int           @default(0)
+  totalTokens      Int           @default(0)
+  estimatedCost    Int           @default(0)
+  actualCost       Int?
+  status           AiUsageStatus
+  errorCode        String?
+  errorMessage     String?
+  latencyMs        Int?
+  resultPayload    String?
+  createdAt        DateTime      @default(now())
+  completedAt      DateTime?
+
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([userId, status])
+  @@index([status, createdAt])
 }
 
 model GptResponse {

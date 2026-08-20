@@ -4,6 +4,7 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
+  getAiCreditStatus,
   getAllTasksByUser,
   updateTask,
   useQuery,
@@ -47,6 +48,7 @@ export function DemoAppPage() {
           tasks, and let AI do the rest!
         </p>
         {/* begin AI-powered Todo List */}
+        <AiCreditsPanel />
         <Card className="bg-muted/10 my-8">
           <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
             <NewTaskForm handleCreateTask={createTask} />
@@ -55,6 +57,42 @@ export function DemoAppPage() {
         {/* end AI-powered Todo List */}
       </div>
     </div>
+  );
+}
+
+function AiCreditsPanel() {
+  const { data: creditStatus, isLoading } = useQuery(getAiCreditStatus);
+
+  if (isLoading || !creditStatus) {
+    return null;
+  }
+
+  return (
+    <Card className="mx-auto mt-8 max-w-2xl">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">AI Credits</CardTitle>
+      </CardHeader>
+      <CardContent className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+        <div>
+          <p className="text-muted-foreground">Available</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.balance} / {creditStatus.dailyLimit}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Today&apos;s Usage</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.dailyUsed}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Running Requests</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.pendingRequests} / {creditStatus.maxConcurrent}
+          </p>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -147,8 +185,10 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
+      const idempotencyKey = crypto.randomUUID();
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey,
       });
       if (response) {
         setResponse(response);
@@ -174,6 +214,22 @@ function NewTaskForm({
               </Link>
             </ToastAction>
           ),
+        });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Too many AI requests running",
+          description:
+            "You already have the maximum number of AI requests in progress. Please wait for them to finish.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "Duplicate request",
+          description:
+            err instanceof Error
+              ? err.message
+              : "This request is already being processed.",
+          variant: "destructive",
         });
       } else {
         toast({

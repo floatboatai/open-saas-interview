@@ -1,0 +1,1192 @@
+一、项目名称
+
+AI Cost & Abuse Control
+
+为 Open SaaS 项目的 AI 能力增加统一的成本与滥用控制层，解决 AI 调用可能造成的额度透支、重复调用、并发刷接口以及缺乏调用审计等问题。
+
+二、背景与问题
+
+当前 Open SaaS 项目已经具备 AI 能力，例如：
+
+用户
+ ↓
+前端
+ ↓
+Wasp Action
+ ↓
+OpenAI API
+ ↓
+返回 AI 结果
+
+这种直接调用模式存在几个问题。
+
+2.1 无额度控制
+
+用户可以无限调用：
+
+User A
+ ├── AI call
+ ├── AI call
+ ├── AI call
+ ├── ...
+ └── 无限
+
+如果 AI API 按 Token 计费，会造成不可控成本。
+
+2.2 并发滥用
+
+用户可以同时发送：
+
+request 1
+request 2
+request 3
+...
+request 100
+
+即使单次请求合法，也可能通过并发绕过普通的调用次数限制。
+
+2.3 重复请求
+
+例如用户连续点击：
+
+Generate
+Generate
+Generate
+
+实际上可能是同一个 Prompt。
+
+最终产生：
+
+OpenAI
+OpenAI
+OpenAI
+
+造成重复成本。
+
+2.4 缺少调用审计
+
+目前无法方便回答：
+
+今天 AI 花了多少钱？
+
+哪个用户调用最多？
+
+哪个模型成本最高？
+
+哪些请求失败率最高？
+
+用户为什么被限制？
+
+三、项目目标
+
+本次 PR 实现一个统一的 AI Cost Guard。
+
+所有 AI 调用必须经过：
+
+                ┌──────────────┐
+                │  AI Request  │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 身份认证      │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 额度检查      │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 并发限制      │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 幂等/防重复   │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ AI Provider  │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 记录调用      │
+                └──────┬───────┘
+                       ↓
+                ┌──────────────┐
+                │ 扣除额度      │
+                └──────┬───────┘
+                       ↓
+                    Response
+四、功能范围
+4.1 P0：必须完成
+P0-1 用户 AI 额度
+
+每个用户拥有一个 AI Credit Balance。
+
+例如：
+
+User
+creditBalance = 100
+
+一次 AI 调用：
+
+estimatedCost = 10
+
+调用前：
+
+100 >= 10
+
+允许。
+
+调用完成：
+
+100 - 10 = 90
+4.2 P0-2 AI 调用日志
+
+每次调用必须记录：
+
+字段	说明
+id	调用 ID
+userId	用户
+provider	AI Provider
+model	模型
+requestId	请求 ID
+idempotencyKey	幂等 Key
+promptTokens	输入 Token
+completionTokens	输出 Token
+totalTokens	总 Token
+estimatedCost	预估成本
+actualCost	实际成本
+status	状态
+errorCode	错误类型
+latencyMs	调用耗时
+createdAt	调用时间
+
+状态：
+
+PENDING
+SUCCESS
+FAILED
+REJECTED
+五、P0-3 并发控制
+
+例如：
+
+单用户最大并发 AI 请求：2
+
+用户当前：
+
+running = 2
+
+第三个请求：
+
+❌ REJECTED
+
+返回：
+
+{
+  "code": "AI_CONCURRENCY_LIMIT",
+  "message": "Too many AI requests in progress"
+}
+六、P0-4 防重复调用
+
+客户端生成：
+
+idempotencyKey
+
+例如：
+
+sha256(
+    userId
+    + action
+    + prompt
+    + model
+)
+
+或者：
+
+UUID
+
+更推荐：
+
+客户端生成 UUID
+
+服务端保证：
+
+userId + idempotencyKey
+
+唯一。
+
+如果同一个请求重复提交：
+
+request A
+request A
+request A
+
+只执行一次。
+
+七、P1：加分功能
+
+如果 P0 完成，还有时间再做。
+
+P1-1 模型成本配置
+
+建立：
+
+AiModelPricing
+
+例如：
+
+gpt-x
+input = $0.005 / 1K tokens
+output = $0.015 / 1K tokens
+
+成本：
+
+inputCost
++
+outputCost
+=
+totalCost
+
+这样代码不会把价格硬编码在 AI Action 里面。
+
+P1-2 用户每日额度
+
+例如：
+
+Daily limit = 100 credits
+
+每天：
+
+00:00
+ ↓
+reset
+ ↓
+100 credits
+P1-3 管理员成本统计
+
+提供：
+
+今日调用次数
+今日 Token
+今日成本
+失败次数
+Top Users
+Top Models
+
+例如：
+
+AI Cost Dashboard
+
+
+Total Calls       1,284
+Total Tokens      3.2M
+Estimated Cost    $12.43
+
+
+Top Users
+userA             412
+userB             283
+userC             190
+八、P2：暂时不做
+
+为了保证两天内完成，以下功能明确排除：
+
+❌ RabbitMQ 异步任务
+❌ 多 Provider 自动切换
+❌ 复杂订阅套餐
+❌ Stripe 计费联动
+❌ 实际财务结算
+❌ 分布式锁集群
+❌ Kubernetes 限流
+❌ 完整运营后台
+
+这些东西容易把面试题做成一个星期的项目。
+
+九、数据模型设计
+
+这是整个 PR 最重要的一部分。
+
+建议增加三个核心 Model。
+
+9.1 AiUsage
+
+记录每次 AI 调用。
+
+model AiUsage {
+  id              String   @id @default(uuid())
+
+
+  userId          String
+
+
+  provider        String
+  model           String
+
+
+  requestId       String?
+  idempotencyKey   String
+
+
+  promptTokens    Int      @default(0)
+  completionTokens Int     @default(0)
+  totalTokens     Int      @default(0)
+
+
+  estimatedCost   Decimal  @default(0)
+  actualCost      Decimal?
+
+
+  status          AiUsageStatus
+
+
+  errorCode       String?
+  errorMessage    String?
+
+
+  latencyMs       Int?
+
+
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+
+
+  user            User     @relation(fields: [userId], references: [id])
+
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+9.2 AiCreditAccount
+
+用户额度账户。
+
+model AiCreditAccount {
+  id            String   @id @default(uuid())
+
+
+  userId        String   @unique
+
+
+  balance       Decimal  @default(0)
+  dailyLimit    Decimal  @default(0)
+  dailyUsed     Decimal  @default(0)
+
+
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
+
+
+  user          User     @relation(fields: [userId], references: [id])
+}
+9.3 AiCreditTransaction
+
+额度变化记录。
+
+这个表非常重要。
+
+不要只：
+
+balance -= cost
+
+否则以后很难审计。
+
+应该记录：
+
++100  初始额度
+-5    AI 调用
+-3    AI 调用
++50   管理员充值
+
+模型：
+
+model AiCreditTransaction {
+  id          String   @id @default(uuid())
+
+
+  userId      String
+  amount      Decimal
+
+
+  type        AiCreditTransactionType
+
+
+  referenceId String?
+
+
+  balanceBefore Decimal
+  balanceAfter  Decimal
+
+
+  createdAt   DateTime @default(now())
+
+
+  user        User     @relation(fields: [userId], references: [id])
+
+
+  @@index([userId, createdAt])
+}
+十、枚举
+enum AiUsageStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REJECTED
+}
+enum AiCreditTransactionType {
+  INITIAL
+  USAGE
+  REFUND
+  ADMIN_ADJUSTMENT
+}
+十一、核心业务设计
+
+这是面试时最值得讲的地方。
+
+11.1 请求进入
+AI Action
+   ↓
+validate request
+   ↓
+authenticate user
+11.2 生成请求 ID
+requestId = UUID
+
+用于：
+
+日志追踪
+异常排查
+调用链关联
+十二、额度检查
+
+假设：
+
+balance = 100
+estimatedCost = 10
+
+执行：
+
+balance >= estimatedCost
+
+否则：
+
+AI_CREDIT_INSUFFICIENT
+十三、为什么必须“预估成本”
+
+不能等 OpenAI 调完才检查余额。
+
+错误方式：
+
+OpenAI
+ ↓
+花了 $100
+ ↓
+发现用户没额度
+
+正确方式：
+
+估算成本
+ ↓
+检查额度
+ ↓
+允许
+ ↓
+调用 AI
+十四、并发控制
+
+MVP 可以先用数据库方案。
+
+例如：
+
+AiUsage
+status = PENDING
+
+查询：
+
+当前用户 PENDING 数量
+
+如果：
+
+>= 2
+
+拒绝。
+
+十五、为什么不一开始上 Redis？
+
+这是面试里很好的设计取舍。
+
+可以说：
+
+当前项目规模和面试任务周期有限，因此 MVP 使用数据库实现一致性的额度控制与并发控制，避免为了一个功能引入额外基础设施。
+
+然后 PR 里写：
+
+Future:
+Redis Token Bucket / Sliding Window
+
+如果有时间，再实现 Redis。
+
+十六、幂等设计
+
+请求：
+
+POST /generate
+
+带：
+
+idempotencyKey
+
+数据库：
+
+@@unique([userId, idempotencyKey])
+
+这样：
+
+Request A
+Request A
+
+第二次插入直接产生唯一约束冲突。
+
+服务端：
+
+发现已有记录
+ ↓
+SUCCESS
+ ↓
+直接返回之前结果
+十七、失败处理
+
+这是很容易被面试官问的。
+
+AI 调用失败
+
+例如：
+
+OpenAI timeout
+
+不能扣完整额度。
+
+流程：
+
+创建 PENDING
+ ↓
+调用 OpenAI
+ ↓
+失败
+ ↓
+FAILED
+ ↓
+释放/不扣额度
+AI 成功
+PENDING
+ ↓
+OpenAI SUCCESS
+ ↓
+获取实际 Token
+ ↓
+计算 actualCost
+ ↓
+扣除额度
+ ↓
+SUCCESS
+十八、预估成本和实际成本
+
+这是设计里的一个重点。
+
+调用之前：
+
+estimatedCost
+
+调用之后：
+
+actualCost
+
+例如：
+
+estimatedCost = 10 credits
+
+
+实际：
+prompt = 500 tokens
+completion = 1000 tokens
+
+
+actualCost = 7 credits
+
+最终：
+
+扣 7
+
+而不是：
+
+扣 10
+
+多扣部分可以：
+
+refund
+十九、事务设计
+
+额度扣减必须放在数据库事务里面。
+
+核心逻辑：
+
+BEGIN TRANSACTION
+
+
+SELECT balance
+
+
+检查 balance >= cost
+
+
+UPDATE balance
+
+
+INSERT AiCreditTransaction
+
+
+UPDATE AiUsage
+
+
+COMMIT
+
+否则可能发生：
+
+两个并发请求
+
+
+Request A:
+balance = 10
+
+
+Request B:
+balance = 10
+
+
+A 扣 8
+B 扣 8
+
+
+最终：
+balance = -6
+
+这就是典型的并发额度超卖。
+
+二十、解决额度超卖
+
+数据库层面应该使用原子更新。
+
+逻辑类似：
+
+UPDATE AiCreditAccount
+SET balance = balance - :cost
+WHERE userId = :userId
+AND balance >= :cost;
+
+检查：
+
+affectedRows == 1
+
+才说明扣款成功。
+
+如果：
+
+affectedRows == 0
+
+说明余额不足。
+
+这是我非常建议你在 PR 中实现的点。
+
+因为它能体现你不是只会：
+
+balance -= cost
+
+而是考虑到了并发安全。
+
+二十一、API / Action 设计
+
+项目使用 Wasp，所以不要自己额外造 Express Controller。
+
+建议：
+
+generateAi
+
+变成统一入口。
+
+例如：
+
+type GenerateAiInput = {
+  prompt: string
+  model: string
+  idempotencyKey: string
+}
+
+返回：
+
+type GenerateAiResult = {
+  requestId: string
+  status: "SUCCESS"
+  content: string
+  usage: {
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+    cost: number
+  }
+}
+二十二、错误码设计
+
+统一定义：
+
+AI_CREDIT_INSUFFICIENT
+AI_DAILY_LIMIT_EXCEEDED
+AI_CONCURRENCY_LIMIT
+AI_DUPLICATE_REQUEST
+AI_PROVIDER_ERROR
+AI_REQUEST_TIMEOUT
+AI_INVALID_REQUEST
+
+这样前端可以根据错误码展示不同提示。
+
+二十三、限流设计
+
+如果做 P1：
+
+用户级限流
+
+例如：
+
+10 requests / minute
+
+使用：
+
+Token Bucket
+
+或者：
+
+Sliding Window
+
+MVP 不需要自己造一个复杂算法。
+
+二十四、调用日志
+
+建议不要记录完整 Prompt。
+
+尤其是生产环境。
+
+可以记录：
+
+promptHash
+promptLength
+
+而不是：
+
+完整 prompt
+
+原因：
+
+隐私
+数据安全
+日志膨胀
+敏感信息泄露
+
+这也是一个很好的面试加分点。
+
+二十五、日志示例
+AI_USAGE
+
+
+requestId:
+8f6c...
+
+
+userId:
+123
+
+
+model:
+gpt-xxx
+
+
+status:
+SUCCESS
+
+
+promptTokens:
+512
+
+
+completionTokens:
+1024
+
+
+totalTokens:
+1536
+
+
+estimatedCost:
+8
+
+
+actualCost:
+6
+
+
+latency:
+2380ms
+二十六、前端展示
+
+MVP 不需要做复杂 Dashboard。
+
+用户页面显示：
+
+AI Credits
+
+
+Available
+84 / 100
+
+
+Today's Usage
+16
+
+
+Current Requests
+1 / 2
+
+调用失败：
+
+Your AI credits are insufficient.
+
+并发超限：
+
+You already have 2 AI requests running.
+Please wait for them to finish.
+二十七、测试方案
+
+这个部分一定要写进 PR。
+
+Unit Test
+额度
+balance = 100
+cost = 10
+
+
+expect balance = 90
+余额不足
+balance = 5
+cost = 10
+
+
+expect rejected
+expect balance = 5
+并发
+running = 2
+limit = 2
+
+
+expect rejected
+幂等
+same idempotencyKey
+
+
+first request -> SUCCESS
+second request -> same result
+并发扣款
+
+模拟：
+
+Request A cost 80
+Request B cost 80
+
+
+balance 100
+
+最终只能成功一个。
+
+A SUCCESS
+B REJECTED
+balance = 20
+
+这个测试非常值得做。
+
+二十八、E2E 测试
+
+至少做：
+
+登录
+ ↓
+进入 AI 页面
+ ↓
+调用 AI
+ ↓
+查看额度变化
+ ↓
+再次调用
+ ↓
+检查日志
+二十九、目录设计
+
+最终我建议尽量形成这种结构：
+
+src/
+├── ai/
+│   ├── ai.wasp.ts
+│   ├── operations.ts
+│   ├── aiCostGuard.ts
+│   ├── aiPricing.ts
+│   ├── aiErrors.ts
+│   └── types.ts
+│
+├── server/
+│   └── ai/
+│       ├── cost.ts
+│       ├── concurrency.ts
+│       ├── idempotency.ts
+│       └── provider.ts
+│
+└── ...
+
+但不要为了结构漂亮大规模重构现有代码。
+
+应该以项目当前 AI 模块结构为准。
+
+三十、完整调用链
+
+最终代码逻辑应该类似：
+
+generateAi()
+       │
+       ▼
+validateInput()
+       │
+       ▼
+getUser()
+       │
+       ▼
+checkIdempotency()
+       │
+       ├── 已存在 ──────► 返回已有结果
+       │
+       ▼
+checkConcurrency()
+       │
+       ├── 超限 ────────► REJECTED
+       │
+       ▼
+estimateCost()
+       │
+       ▼
+reserveCredit()
+       │
+       ├── 余额不足 ────► REJECTED
+       │
+       ▼
+createUsage(PENDING)
+       │
+       ▼
+callOpenAI()
+       │
+       ├── FAIL
+       │     ↓
+       │   FAILED
+       │
+       ▼
+calculateActualCost()
+       │
+       ▼
+settleCredit()
+       │
+       ▼
+updateUsage(SUCCESS)
+       │
+       ▼
+return result
+三十一、两天开发计划
+
+这个非常重要。
+
+Day 1 上午
+1. 熟悉现有 AI
+
+找到：
+
+AI Action
+OpenAI client
+Prompt
+数据库
+2. 数据模型
+
+完成：
+
+AiUsage
+AiCreditAccount
+AiCreditTransaction
+3. Migration
+wasp db migrate-dev
+Day 1 下午
+
+完成：
+
+Cost Guard
+
+包括：
+
+额度
+并发
+幂等
+Day 1 晚上
+
+接入现有 AI Action：
+
+旧：
+
+
+AI Action
+ ↓
+OpenAI
+
+变成：
+
+AI Action
+ ↓
+Cost Guard
+ ↓
+OpenAI
+ ↓
+Usage
+Day 2 上午
+
+测试：
+
+余额不足
+重复请求
+并发
+AI失败
+AI成功
+并发扣款
+Day 2 下午
+
+加分项：
+
+优先级：
+
+① 每日额度
+② 模型价格
+③ 简单 Dashboard
+
+三个里面选一个即可。
+
+Day 2 晚上
+
+整理 PR。
+
+PR 标题建议：
+
+feat: add AI cost and abuse control
+
+PR 描述：
+
+## Overview
+
+
+Add a centralized AI cost and abuse control layer
+to prevent excessive AI usage and provide usage auditing.
+
+
+## Features
+
+
+- User AI credit balance
+- AI usage tracking
+- Per-user concurrency control
+- Idempotency protection
+- Atomic credit deduction
+- AI failure handling
+- Usage cost tracking
+
+
+## Design Decisions
+
+
+### Why database-based control?
+
+
+The current project is a single application and the task
+does not require introducing additional infrastructure.
+Database transactions provide sufficient consistency
+for credit accounting.
+
+
+### Why idempotency?
+
+
+AI requests can be accidentally submitted multiple times
+by repeated clicks or client retries. Idempotency prevents
+duplicate provider calls and unnecessary costs.
+
+
+### Why estimate cost before calling the provider?
+
+
+We need to reject requests before creating an external
+billable operation when the user's available credit is
+insufficient.
+
+
+## Testing
+
+
+- Insufficient credit
+- Duplicate requests
+- Concurrent requests
+- Failed AI calls
+- Successful AI calls
+- Concurrent credit deduction
+
+
+## Future Improvements
+
+
+- Redis-based distributed rate limiting
+- Multiple AI providers
+- Model-specific pricing management
+- Admin cost dashboard
+三十二、我建议你的最终 PR 范围
+
+不要做成下面这样：
+
+❌ Redis
+❌ RabbitMQ
+❌ Stripe
+❌ 多 Provider
+❌ 管理后台
+❌ 复杂套餐
+❌ WebSocket
+❌ Kubernetes
+
+而是做到：
+
+                 AI Cost Control
+                       │
+        ┌──────────────┼──────────────┐
+        ↓              ↓              ↓
+      Credit       Concurrency     Idempotency
+        │              │              │
+        └──────────────┼──────────────┘
+                       ↓
+                   AI Provider
+                       ↓
+                 Usage Logging
+                       ↓
+                 Cost Settlement
+
+这套方案的优点是：范围可控，但技术深度够。
+
+尤其是这三个点：
+
+幂等防重复 + 数据库原子扣额度 + AI 调用审计
+
+非常适合你这个 Java 后端/全栈岗位去讲。
+
