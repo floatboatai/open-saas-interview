@@ -1,0 +1,97 @@
+name: Blog Rebuild & Deploy
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Rebuilds and redeploys the static Astro blog whenever the Wasp CMS publishes,
+# unpublishes, or edits a post.
+#
+# Flow:
+#   1. Wasp CMS write op → triggerBlogRebuild() POSTs a `repository_dispatch`
+#      event (type: blog-rebuild) with a GitHub PAT (GITHUB_DISPATCH_TOKEN).
+#   2. This workflow starts, sets PUBLIC_WASP_API_BASE, runs `npm run build`.
+#   3. `npm run build` → sync-cms-to-blog.mjs fetches the live, public Wasp API
+#      (GET /api/external/blog/posts) → writes Markdown → `astro build`
+#      generates static HTML + sitemap.
+#   4. The `dist/` artifact is deployed to GitHub Pages; search engines pick up
+#      the refreshed sitemap.
+#
+# NOTE: `repository_dispatch` triggers workflows on the DEFAULT branch only, so
+# this file must be merged to `main` before CMS publishes will auto-rebuild.
+# If your fork keeps workflows disabled, move it from `workflows-disabled/`
+# to `workflows/` (the open-saas template disables them by default).
+# ─────────────────────────────────────────────────────────────────────────────
+
+on:
+  repository_dispatch:
+    types: [blog-rebuild]
+  # Manual trigger from the Actions tab.
+  workflow_dispatch:
+  # Safety net: rebuild when blog source itself changes on the default branch.
+  push:
+    branches: [main]
+    paths:
+      - "template/blog/**"
+
+# Permissions for GITHUB_TOKEN to deploy to GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow one concurrent deployment; don't cancel an in-progress run.
+concurrency:
+  group: "blog-pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: template/blog
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: template/blog/package-lock.json
+
+      # `npm ci` requires template/blog/package-lock.json to be committed.
+      # If you don't have a lockfile, switch this to `npm install`.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static blog (pull posts from the live Wasp API)
+        env:
+          # Base URL of the deployed Wasp app exposing
+          # GET /api/external/blog/posts, e.g. https://my-app.fly.dev
+          PUBLIC_WASP_API_BASE: ${{ secrets.PUBLIC_WASP_API_BASE }}
+          # Absolute site URL used by @astrojs/sitemap for absolute links,
+          # e.g. https://<user>.github.io/<repo>/. Optional.
+          PUBLIC_SITE_URL: ${{ secrets.PUBLIC_SITE_URL }}
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: template/blog/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+# ─── GitHub Pages project-site note ──────────────────────────────────────────
+# Deploying to a PROJECT page (https://<user>.github.io/<repo>/) also requires
+# setting `base: '/<repo>/'` in template/blog/astro.config.mjs so asset links
+# resolve correctly. For a USER/ORG page (https://<user>.github.io/) no base is
+# needed. Enable Pages in repo Settings → Pages → "GitHub Actions" as the source.
