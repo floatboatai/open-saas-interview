@@ -4,6 +4,7 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
+  getAiCreditStatus,
   getAllTasksByUser,
   updateTask,
   useQuery,
@@ -11,7 +12,7 @@ import {
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -47,6 +48,7 @@ export function DemoAppPage() {
           tasks, and let AI do the rest!
         </p>
         {/* begin AI-powered Todo List */}
+        <AiCreditsPanel />
         <Card className="bg-muted/10 my-8">
           <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
             <NewTaskForm handleCreateTask={createTask} />
@@ -55,6 +57,42 @@ export function DemoAppPage() {
         {/* end AI-powered Todo List */}
       </div>
     </div>
+  );
+}
+
+function AiCreditsPanel() {
+  const { data: creditStatus, isLoading } = useQuery(getAiCreditStatus);
+
+  if (isLoading || !creditStatus) {
+    return null;
+  }
+
+  return (
+    <Card className="mx-auto mt-8 max-w-2xl">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">AI Credits</CardTitle>
+      </CardHeader>
+      <CardContent className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+        <div>
+          <p className="text-muted-foreground">Available</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.balance} / {creditStatus.dailyLimit}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Today&apos;s Usage</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.dailyUsed}
+          </p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Running Requests</p>
+          <p className="text-foreground text-lg font-semibold">
+            {creditStatus.pendingRequests} / {creditStatus.maxConcurrent}
+          </p>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -129,6 +167,8 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  // 同一轮生成复用 idempotencyKey，网络超时重试不会重复调用 OpenAI
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -145,14 +185,22 @@ function NewTaskForm({
   };
 
   const handleGeneratePlan = async () => {
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = crypto.randomUUID();
+    }
+    const idempotencyKey = idempotencyKeyRef.current;
+
     try {
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey,
       });
       if (response) {
         setResponse(response);
       }
+      // 成功后重置，下次点击生成新 key
+      idempotencyKeyRef.current = null;
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
@@ -175,7 +223,21 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 429) {
+        toast({
+          title: "Too many AI requests running",
+          description:
+            "You already have the maximum number of AI requests in progress. Please wait for them to finish.",
+          variant: "destructive",
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "请求处理中",
+          description:
+            "相同请求仍在执行，请稍候。网络不稳定时可再次点击重试（将使用同一幂等键）。",
+        });
       } else {
+        // 其他错误保留 idempotencyKey，方便用户重试
         toast({
           title: "Error",
           description:

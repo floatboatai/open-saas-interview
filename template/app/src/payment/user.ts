@@ -1,5 +1,6 @@
 import { User } from "wasp/entities";
-import { PrismaClient } from "wasp/server";
+import { PrismaClient, prisma } from "wasp/server";
+import { ensureAiCreditAccount } from "../ai/aiCostGuard";
 import { PaymentPlanId, SubscriptionStatus } from "./plans";
 
 export async function fetchUserPaymentProcessorUserId(
@@ -71,7 +72,7 @@ interface UpdateUserCreditsArgs {
   datePaid: Date;
 }
 
-export function updateUserCredits(
+export async function updateUserCredits(
   {
     paymentProcessorUserId,
     numOfCreditsPurchased,
@@ -79,13 +80,35 @@ export function updateUserCredits(
   }: UpdateUserCreditsArgs,
   userDelegate: PrismaClient["user"],
 ): Promise<User> {
-  return userDelegate.update({
-    where: {
-      paymentProcessorUserId,
-    },
-    data: {
-      credits: { increment: numOfCreditsPurchased },
-      datePaid,
-    },
+  const existingUser = await userDelegate.findUniqueOrThrow({
+    where: { paymentProcessorUserId },
   });
+
+  const account = await ensureAiCreditAccount(existingUser, prisma);
+  const newBalance = account.balance + numOfCreditsPurchased;
+
+  const [user] = await prisma.$transaction([
+    prisma.user.update({
+      where: { paymentProcessorUserId },
+      data: {
+        credits: { increment: numOfCreditsPurchased },
+        datePaid,
+      },
+    }),
+    prisma.aiCreditAccount.update({
+      where: { userId: existingUser.id },
+      data: { balance: newBalance },
+    }),
+    prisma.aiCreditTransaction.create({
+      data: {
+        userId: existingUser.id,
+        amount: numOfCreditsPurchased,
+        type: "PURCHASE",
+        balanceBefore: account.balance,
+        balanceAfter: newBalance,
+      },
+    }),
+  ]);
+
+  return user;
 }
