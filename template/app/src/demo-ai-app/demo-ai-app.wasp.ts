@@ -7,6 +7,7 @@ import {
   generateGptResponse,
   getAllTasksByUser,
   getGptResponses,
+  optimizePrompt,
   updateTask,
 } from "./operations" with { type: "ref" };
 
@@ -15,6 +16,7 @@ export const demoAiAppSpec: Spec = [
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
   action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
+  action(optimizePrompt, {}),
 
   query(getAllTasksByUser, { entities: ["Task"] }),
   action(createTask, { entities: ["Task"] }),

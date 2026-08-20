@@ -5,6 +5,7 @@ import {
   deleteTask,
   generateGptResponse,
   getAllTasksByUser,
+  optimizePrompt,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
@@ -129,6 +130,9 @@ function NewTaskForm({
     ],
   });
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
+  const [rawPrompt, setRawPrompt] = useState<string>("");
+  const [optimizedPrompt, setOptimizedPrompt] = useState<string>("");
+  const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
 
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
@@ -185,6 +189,23 @@ function NewTaskForm({
       }
     } finally {
       setIsPlanGenerating(false);
+    }
+  };
+
+  const handleOptimizePrompt = async () => {
+    if (!rawPrompt.trim()) return;
+    try {
+      setIsOptimizing(true);
+      const result = await optimizePrompt({ prompt: rawPrompt });
+      setOptimizedPrompt(result);
+    } catch (err) {
+      toast({
+        title: "Error",
+        description: err instanceof Error ? err.message : "Something went wrong",
+        variant: "destructive",
+      });
+    } finally {
+      setIsOptimizing(false);
     }
   };
 
@@ -256,6 +277,44 @@ function NewTaskForm({
         ) : (
           <div className="text-muted-foreground text-center">
             Add tasks to begin
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-md border p-4">
+        <Label
+          htmlFor="rawPrompt"
+          className="text-muted-foreground mb-2 block text-sm font-semibold"
+        >
+          Prompt Optimizer
+        </Label>
+        <textarea
+          id="rawPrompt"
+          className="border-input bg-background min-h-24 w-full rounded-md border p-2 text-sm"
+          placeholder="输入你的原始指令，例如：帮我写个营销文案"
+          value={rawPrompt}
+          onChange={(e) => setRawPrompt(e.currentTarget.value)}
+        />
+        <Button
+          type="button"
+          onClick={handleOptimizePrompt}
+          disabled={isOptimizing || !rawPrompt.trim()}
+          variant="outline"
+          size="default"
+          className="mt-3"
+        >
+          {isOptimizing ? (
+            <>
+              <Loader2 className="mr-2 inline-block animate-spin" />
+              Optimizing...
+            </>
+          ) : (
+            "Optimize Prompt"
+          )}
+        </Button>
+        {!!optimizedPrompt && (
+          <div className="bg-background mt-3 whitespace-pre-wrap rounded-md border p-3 text-sm">
+            {optimizedPrompt}
           </div>
         )}
       </div>
