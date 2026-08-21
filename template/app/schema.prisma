@@ -21,11 +21,17 @@ model User {
   subscriptionPlan          String?         // 'hobby', 'pro'
   datePaid                  DateTime?
   credits                   Int             @default(3)
+  
+  // AI 配额追踪
+  monthlyAiQuota            Int             @default(100)  // 每月 AI 调用配额
+  monthlyAiUsed             Int             @default(0)    // 本月已用配额
+  quotaResetAt              DateTime?       // 配额重置时间
 
   gptResponses              GptResponse[]
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiCallLogs                AiCallLog[]
 }
 
 model GptResponse {
@@ -108,4 +114,53 @@ model ContactFormMessage {
   content                   String
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
+}
+
+model AiModelConfig {
+  id                        String          @id @default(uuid())
+  name                      String          @unique  // 'gpt-3.5-turbo', 'gpt-4', 'custom-model-1'
+  provider                  String          // 'openai', 'self-hosted'
+  isThirdParty              Boolean         @default(true)
+  inputCostPer1kTokens      Float           // USD per 1k input tokens
+  outputCostPer1kTokens     Float           // USD per 1k output tokens
+  rateLimitPerMinute        Int             @default(20)
+  rateLimitPerHour          Int             @default(100)
+  isActive                  Boolean         @default(true)
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  callLogs                  AiCallLog[]
+}
+
+model AiCallLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+
+  user                      User            @relation(fields: [userId], references: [id])
+  userId                    String
+
+  model                     AiModelConfig   @relation(fields: [modelId], references: [id])
+  modelId                   String
+
+  action                    String
+  status                    String          // 'success', 'failed', 'rate_limited', 'insufficient_credits', 'concurrency_blocked'
+  inputTokens               Int?
+  outputTokens              Int?
+  totalTokens               Int?
+  costUsd                   Float?
+  latencyMs                 Int?
+  errorMessage              String?
+  
+  // 第三方 API 限流信息
+  rateLimitRemaining        Int?            // x-ratelimit-remaining-requests
+  tokenRateLimitRemaining   Int?            // x-ratelimit-remaining-tokens
+  rateLimitResetAt          DateTime?       // x-ratelimit-reset-requests
+  
+  // 异常标记
+  isAnomaly                 Boolean         @default(false)
+  anomalyReason             String?         // 'high_token_count', 'rapid_succession', 'unusual_pattern'
+  
+  // 请求上下文
+  taskDescription           String?         // 用户输入的任务描述（脱敏后）
+  sessionId                 String?         // 会话 ID，用于追踪连续调用
 }
