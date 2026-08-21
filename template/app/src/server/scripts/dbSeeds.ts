@@ -38,6 +38,9 @@ function generateMockUserData(): MockUserData {
     ? 0
     : faker.number.int({ min: 0, max: 10 });
   const hasUserPaidOnStripe = !!subscriptionStatus || credits > 3;
+  const monthlyAiQuota = subscriptionStatus ? 1000 : 100;
+  const monthlyAiUsed = faker.number.int({ min: 0, max: monthlyAiQuota });
+  const quotaResetAt = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   return {
     email: faker.internet.email({ firstName, lastName }),
     username: faker.internet.userName({ firstName, lastName }),
@@ -55,5 +58,8 @@ function generateMockUserData(): MockUserData {
     subscriptionPlan: subscriptionStatus
       ? faker.helpers.arrayElement(getSubscriptionPaymentPlanIds())
       : null,
+    monthlyAiQuota,
+    monthlyAiUsed,
+    quotaResetAt,
   };
 }
