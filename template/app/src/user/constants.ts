@@ -1,4 +1,4 @@
-import { LayoutDashboard, Settings, Shield } from "lucide-react";
+import { BarChart3, LayoutDashboard, Settings, Shield } from "lucide-react";
 import { routes } from "wasp/client/router";
 
 export const userMenuItems = [
@@ -6,6 +6,13 @@ export const userMenuItems = [
     name: "AI Scheduler (Demo App)",
     to: routes.DemoAppRoute.to,
     icon: LayoutDashboard,
+    isAdminOnly: false,
+    isAuthRequired: true,
+  },
+  {
+    name: "My AI Usage",
+    to: routes.MyAiUsageRoute.to,
+    icon: BarChart3,
     isAdminOnly: false,
     isAuthRequired: true,
   },
