@@ -141,6 +141,9 @@ export const prismaAiUsageStore: AiUsageStore = {
     since: Date;
     excludeAttemptId: string;
   }): Promise<AiAttempt | null> {
+    // The `(userId, operation, requestFingerprint)` index prefix narrows this to
+    // the handful of times this user asked this exact question, so filtering
+    // and sorting those few rows on `settledAt` costs nothing.
     const found = await prisma.aiUsageLog.findFirst({
       where: {
         userId: input.userId,
@@ -148,10 +151,10 @@ export const prismaAiUsageStore: AiUsageStore = {
         requestFingerprint: input.requestFingerprint,
         status: "succeeded",
         resultJson: { not: null },
-        createdAt: { gte: input.since },
+        settledAt: { gte: input.since },
         id: { not: input.excludeAttemptId },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: { settledAt: "desc" },
     });
     return found ? toAiAttempt(found) : null;
   },

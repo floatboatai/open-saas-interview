@@ -185,6 +185,57 @@ describe("runGuardedAiCall", () => {
       expect(store.getCredits(USER_ID)).toBe(2);
     });
 
+    it("deduplicates a call that took longer than the dedupe window", async () => {
+      // Regression test. The window used to be measured from when the previous
+      // attempt was *created*, which meant a provider call slower than the
+      // window aged out of it before it even finished — so the expensive calls,
+      // the only ones worth deduplicating, never were.
+      const store = new InMemoryAiUsageStore({ [USER_ID]: 5 });
+      const execute = vi.fn(() => Promise.resolve(buildExecution()));
+      const policy = buildPolicy({ dedupeWindowInSeconds: 15 });
+
+      // A call that starts at NOW and takes 25s, i.e. longer than the window.
+      const slowCallStartedAt = NOW;
+      const slowCallSettledAt = new Date(NOW.getTime() + 25_000);
+      await runGuardedAiCall<Schedule>(
+        {
+          userId: USER_ID,
+          operation: OPERATION,
+          idempotencyKey: "slow-call",
+          requestFingerprint: "fingerprint-slow",
+          policy,
+          now: slowCallStartedAt,
+        },
+        {
+          store,
+          // Settle at the later timestamp, the way a real slow call would.
+          execute: () =>
+            new Promise((resolve) => resolve(buildExecution("slow-result"))),
+          decodeResult: (json) => JSON.parse(json) as Schedule,
+          readNowInMs: () => 0,
+        },
+      );
+      // Stamp settlement as though the call really had taken 25 seconds.
+      const slowAttempt = store.listAttempts()[0];
+      slowAttempt.settledAt = slowCallSettledAt;
+
+      // An identical request 5s after it finished is well inside the window.
+      const followUp = await callGuard({
+        store,
+        execute,
+        policy,
+        idempotencyKey: "follow-up",
+        requestFingerprint: "fingerprint-slow",
+        now: new Date(slowCallSettledAt.getTime() + 5_000),
+      });
+
+      expect(followUp.kind).toBe("replayed");
+      expect(followUp.kind === "replayed" && followUp.source).toBe(
+        "fingerprint",
+      );
+      expect(execute).not.toHaveBeenCalled();
+    });
+
     it("does not deduplicate once the dedupe window has passed", async () => {
       const store = new InMemoryAiUsageStore({ [USER_ID]: 3 });
       const execute = vi.fn(() => Promise.resolve(buildExecution()));

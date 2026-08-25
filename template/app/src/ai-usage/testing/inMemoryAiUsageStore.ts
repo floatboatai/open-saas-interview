@@ -128,10 +128,13 @@ export class InMemoryAiUsageStore implements AiUsageStore {
           attempt.requestFingerprint === input.requestFingerprint &&
           attempt.status === "succeeded" &&
           attempt.resultJson !== null &&
-          attempt.createdAt.getTime() >= input.since.getTime(),
+          // Measured against settlement, not creation: see `AiUsageStore`.
+          attempt.settledAt !== null &&
+          attempt.settledAt.getTime() >= input.since.getTime(),
       )
       .sort(
-        (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+        (left, right) =>
+          (right.settledAt?.getTime() ?? 0) - (left.settledAt?.getTime() ?? 0),
       );
 
     return candidates.length > 0 ? { ...candidates[0] } : null;

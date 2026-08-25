@@ -86,13 +86,19 @@ export interface AiUsageStore {
   }): Promise<boolean>;
 
   /**
-   * Most recent successful attempt with the same fingerprint since `since`,
-   * excluding the caller's own attempt.
+   * Most recent successful attempt with the same fingerprint that *finished*
+   * since `since`, excluding the caller's own attempt.
+   *
+   * The window is measured against settlement, not creation. Measuring from
+   * creation silently shrinks the window by however long the provider took, so
+   * any call slower than the window could never be deduplicated — which is
+   * precisely the case that matters, because slow calls are the expensive ones.
    */
   findReplayableAttempt(input: {
     userId: string;
     operation: string;
     requestFingerprint: string;
+    /** Lower bound on `settledAt`. */
     since: Date;
     excludeAttemptId: string;
   }): Promise<AiAttempt | null>;
