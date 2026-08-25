@@ -26,6 +26,82 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  aiUsageLogs               AiUsageLog[]
+}
+
+/// One row per attempted AI operation, including the ones we refused.
+///
+/// This table serves three jobs at once, which is why it is a log rather than a
+/// counter: it is the idempotency ledger (via the unique key below), the
+/// concurrency register (via `status = 'pending'`), and the cost audit trail.
+model AiUsageLog {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                    String
+
+  /// Operation name, e.g. 'generateGptResponse'. Kept as a string so adding an
+  /// AI feature does not require a migration.
+  operation                 String
+  /// Client-supplied retry token. Unique per user: see @@unique below.
+  idempotencyKey            String
+  /// Content hash of the request arguments, used to catch unlabelled duplicates.
+  requestFingerprint        String
+
+  /// 'pending' | 'succeeded' | 'failed' | 'rejected'
+  status                    String
+  /// Why we refused the call, when status is 'rejected'. Values come from the
+  /// AiGuardRejection enum, so they are safe to group by in dashboards.
+  rejectionReason           String?
+  /// Short, low-cardinality provider error code when status is 'failed'.
+  errorCode                 String?
+  /// How many times this logical call has been attempted; grows on retry.
+  attempts                  Int             @default(1)
+
+  model                     String?
+  promptTokens              Int?
+  completionTokens          Int?
+  /// Estimated provider cost in integer micro-USD (1 USD = 1_000_000), so that
+  /// summing a day of calls never accumulates float error.
+  costInMicroUsd            Int?
+  creditsCharged            Int             @default(0)
+  latencyInMs               Int?
+
+  /// Serialized successful result, replayed verbatim on a duplicate request.
+  resultJson                String?
+  /// Set when this attempt was served from another attempt's stored result.
+  replayedFromAttemptId     String?
+
+  /// Reset on each retry; drives the "is this attempt still alive" check.
+  startedAt                 DateTime        @default(now())
+  settledAt                 DateTime?
+
+  /// The idempotency guarantee. A concurrent duplicate loses this insert and is
+  /// told to wait, instead of both callers paying the provider.
+  @@unique([userId, idempotencyKey])
+  /// Concurrency gate: pending attempts for one user, ordered by age.
+  @@index([userId, status, createdAt])
+  /// Deduplication lookup.
+  @@index([userId, operation, requestFingerprint, createdAt])
+  /// Admin reporting and retention sweeps.
+  @@index([createdAt])
+}
+
+/// Generic atomic counter, used for every rate limit, quota and spend total.
+///
+/// One counter table instead of one table per limit: each key encodes its own
+/// window start, so a new window simply starts from a new row, and expiry is a
+/// plain `DELETE WHERE expiresAt < now()`.
+model AiUsageCounter {
+  /// Opaque key built by `buildCounterKey`: user, operation, metric, window.
+  key                       String          @id
+  value                     Int             @default(0)
+  /// When this row stops being meaningful and may be swept away.
+  expiresAt                 DateTime
+
+  @@index([expiresAt])
 }
 
 model GptResponse {

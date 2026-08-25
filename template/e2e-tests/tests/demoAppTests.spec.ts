@@ -44,6 +44,12 @@ test("User can make 3 AI schedule generations", async () => {
   await expect(page.getByText(task2)).toBeVisible();
 
   for (let i = 0; i < 3; i++) {
+    // Vary the hours so each generation is a genuinely different request.
+    // Identical requests are now deduplicated by the AI usage guard and replayed
+    // from cache for free, which would leave the user's credits untouched and
+    // break the "4th attempt fails" expectation below.
+    await page.getByTestId("todays-hours-input").fill(String(8 + i));
+
     const generateScheduleButton = page.getByTestId("generate-schedule-button");
     await expect(generateScheduleButton).toBeVisible();
 

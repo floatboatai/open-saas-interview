@@ -1,0 +1,129 @@
+# AI usage guard
+
+Quota, rate limiting, duplicate suppression and cost auditing for AI operations.
+
+## Why
+
+`generateGptResponse` used to check the credit balance, call OpenAI, and then
+decrement credits in a separate transaction. The original code said so itself:
+
+> On the flipside, users can theoretically abuse this and spend more credits than
+> they have, but the damage should be pretty limited.
+
+Two requests could both read `credits === 1`, both get a paid completion, and
+both decrement — leaving the balance at `-1` and us with two bills. There was
+also no rate limit, no per-day ceiling, no protection against a double-clicked
+button, and no record of what any of it cost.
+
+## Adding the guard to an operation
+
+```ts
+const outcome = await runAiOperation({
+  user: context.user,
+  operation: AiOperationName.GenerateGptResponse,
+  args: { hours, tasks }, // hashed, to detect duplicate submissions
+  idempotencyKey: idempotencyKey ?? randomUUID(),
+  decodeResult: (json) => mySchema.parse(JSON.parse(json)),
+  execute: () => callTheProvider(),
+});
+
+outcome.result; // typed result, whether it was computed or replayed
+outcome.kind; // "executed" | "replayed"
+```
+
+`execute` should do the provider call and nothing else, and return token usage so
+the call can be priced. Throwing from it is safe: the guard refunds the reserved
+credit and records the failure.
+
+## The pipeline
+
+Each step is one atomic statement whose _return value_ is the decision. Nothing
+holds a lock while the provider call is in flight, so this stays correct across
+multiple server processes.
+
+| #   | Step                                           | Refusal                            |
+| --- | ---------------------------------------------- | ---------------------------------- |
+| 1   | Claim the idempotency key (also the audit row) | `409 duplicate_in_flight`          |
+| 2   | Replay an identical recent request             | —                                  |
+| 3   | Refuse if calls are already in flight          | `429 too_many_concurrent_attempts` |
+| 4   | Refuse if over the request rate                | `429 rate_limited`                 |
+| 5   | Refuse if over today's spend ceiling           | `429 daily_spend_cap_reached`      |
+| 6   | Take a daily quota slot                        | `429 daily_quota_exhausted`        |
+| 7   | Reserve credits                                | `402 out_of_credits`               |
+| 8   | Call the provider                              | provider error, credits refunded   |
+| 9   | Record tokens, cost and result                 | —                                  |
+
+The order matters: a duplicate submission never burns rate limit budget, and a
+rate-limited request never touches the credit balance.
+
+## The three duplicate defences
+
+They cover different failure modes, which is why all three exist:
+
+1. **Idempotency key** — the client says "this is a retry". Unique on
+   `(userId, idempotencyKey)`, so a concurrent duplicate loses the insert.
+2. **Content fingerprint** — a stable hash of the arguments catches duplicates
+   the client failed to label: a double click that minted two keys, the same form
+   open in two tabs, a retry after a dropped socket.
+3. **Concurrency gate** — counts only attempts _older_ than this one, so a burst
+   of N simultaneous requests resolves deterministically: the oldest proceeds and
+   the rest are refused. Counting all pending attempts would let every request in
+   the burst see the same number and all pass.
+
+## Rate limit vs. quota
+
+Deliberately different rules, because they exist for different reasons:
+
+- **Rate limits** cap inbound pressure. Every attempt that reaches the limiter
+  counts, including ones later refused for another reason. Hammering a refused
+  endpoint therefore keeps you rate limited rather than granting free retries.
+- **Quota and spend** meter value delivered. Only calls we actually send to the
+  provider consume them, and the slot is returned if the provider fails.
+
+## Money
+
+Costs are integer micro-USD (1 USD = 1,000,000). Per-call costs are fractions of
+a cent, so floats drift once you sum a day of them; integers keep the daily
+counter exact and let it live in a column that can be incremented atomically.
+A non-empty call always costs at least 1 micro-USD, so unbounded tiny calls
+cannot stay invisible to the spend cap.
+
+Unknown models are priced at the most expensive known rate. Over-reporting on an
+unpriced model is recoverable; letting a silent model upgrade run free is not.
+
+## Layout
+
+| File             | Role                                                   |
+| ---------------- | ------------------------------------------------------ |
+| `guard.ts`       | The pipeline. Pure, no Wasp imports, unit tested.      |
+| `policy.ts`      | Limits per tier, window arithmetic, counter keys.      |
+| `pricing.ts`     | Model price table and cost arithmetic.                 |
+| `fingerprint.ts` | Stable hashing of request arguments.                   |
+| `errors.ts`      | Rejection reasons and their HTTP mapping.              |
+| `store.ts`       | The persistence contract the guard needs.              |
+| `prismaStore.ts` | Postgres implementation of that contract.              |
+| `aiOperation.ts` | Wasp-facing entry point; maps refusals to `HttpError`. |
+| `operations.ts`  | Queries: the user's own budget, admin reporting.       |
+| `cleanup.ts`     | Scheduled job: expiry, abandoned attempts, retention.  |
+
+The split exists so the interesting logic is testable. `guard.ts` talks to an
+`AiUsageStore` interface rather than to Prisma, so the tests can interleave
+operations deterministically — which is not something you can do reliably against
+a real database in a unit test.
+
+## Tests
+
+```sh
+cd template/app && npm test
+```
+
+`guard.test.ts` covers the concurrency behaviour, including the last-credit race
+above. That test is load-bearing: reverting step 7 to the old read-then-write
+pattern makes it fail with two successful calls instead of one.
+
+## Data retention
+
+`purgeAiUsageDataJob` runs every 15 minutes and: deletes expired counters, marks
+attempts abandoned by a dead process as failed, clears cached result payloads
+after an hour, and deletes log rows after 90 days. Dropping the payload early
+bounds how much user content the table holds without losing accounting data.

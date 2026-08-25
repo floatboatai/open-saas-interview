@@ -14,7 +14,11 @@ export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
   query(getGptResponses, { entities: ["User", "GptResponse"] }),
-  action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
+  // The AI usage entities are declared here because this action runs behind the
+  // usage guard, which meters credits and writes the call audit log.
+  action(generateGptResponse, {
+    entities: ["User", "Task", "GptResponse", "AiUsageLog", "AiUsageCounter"],
+  }),
 
   query(getAllTasksByUser, { entities: ["Task"] }),
   action(createTask, { entities: ["Task"] }),
