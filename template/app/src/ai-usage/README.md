@@ -121,6 +121,16 @@ cd template/app && npm test
 above. That test is load-bearing: reverting step 7 to the old read-then-write
 pattern makes it fail with two successful calls instead of one.
 
+The unit tests only cover files that avoid `wasp/*` imports, so they cannot
+catch type errors against the generated SDK. Run `wasp start` for those.
+
+> **Adding a query here?** Declare its return type as a `type` alias, not an
+> `interface`. Wasp requires the return type to be assignable to `Payload`,
+> which needs an implicit index signature — TypeScript grants that to object
+> type aliases but not to interfaces, because an interface can be reopened by
+> declaration merging. An `interface` fails the SDK build with "Index signature
+> for type 'string' is missing".
+
 ## Data retention
 
 `purgeAiUsageDataJob` runs every 15 minutes and: deletes expired counters, marks
