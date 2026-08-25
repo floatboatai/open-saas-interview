@@ -86,20 +86,42 @@ export interface AiUsageStore {
   }): Promise<boolean>;
 
   /**
-   * Most recent successful attempt with the same fingerprint that *finished*
-   * since `since`, excluding the caller's own attempt.
+   * The most useful duplicate of this request, or null if there is none.
    *
-   * The window is measured against settlement, not creation. Measuring from
-   * creation silently shrinks the window by however long the provider took, so
-   * any call slower than the window could never be deduplicated — which is
-   * precisely the case that matters, because slow calls are the expensive ones.
+   * Two kinds count as a duplicate, and the caller tells them apart by `status`:
+   *
+   * - `succeeded` — we already answered this exact question recently, so the
+   *   stored result can be replayed for free. Matched on `settledAt`, not
+   *   `createdAt`: measuring from creation silently shrinks the window by
+   *   however long the provider took, so any call slower than the window could
+   *   never be deduplicated — precisely the case that matters, because slow
+   *   calls are the expensive ones.
+   *
+   * - `pending` — the same question is being answered right now by another
+   *   request. Without this, two concurrent identical requests carrying
+   *   different idempotency keys are invisible to each other and both get
+   *   billed. Matched on `startedAt` so an abandoned attempt stops counting.
+   *
+   * A `succeeded` match must win over a `pending` one: handing back an answer
+   * beats refusing.
+   *
+   * Only attempts strictly *older* than the caller's count as in-flight, for the
+   * same reason the concurrency gate counts only older attempts: if two
+   * simultaneous identical requests could each see the other, both would be
+   * refused and neither would ever run.
    */
-  findReplayableAttempt(input: {
+  findDuplicateAttempt(input: {
     userId: string;
     operation: string;
     requestFingerprint: string;
-    /** Lower bound on `settledAt`. */
-    since: Date;
+    /** Lower bound on `settledAt` for a replayable match. */
+    settledSince: Date;
+    /** Lower bound on `startedAt` for an in-flight match. */
+    liveSince: Date;
+    /** Only in-flight attempts created before this instant block the caller. */
+    createdBefore: Date;
+    /** Tie-break for in-flight attempts sharing a `createdAt` timestamp. */
+    idBefore: string;
     excludeAttemptId: string;
   }): Promise<AiAttempt | null>;
 

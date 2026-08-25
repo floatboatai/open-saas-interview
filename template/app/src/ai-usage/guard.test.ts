@@ -236,6 +236,51 @@ describe("runGuardedAiCall", () => {
       expect(execute).not.toHaveBeenCalled();
     });
 
+    it("refuses a concurrent identical request that carries a different key", async () => {
+      // Regression test. Fingerprint deduplication used to look only at
+      // *settled* attempts, so two concurrent identical requests with different
+      // idempotency keys were invisible to each other: their keys did not
+      // collide, and neither had a result to replay yet. Both reached the
+      // provider and both were billed.
+      //
+      // On the free tier the concurrency gate hid this, because it allows one
+      // call at a time. Subscribers, who are allowed several, were exposed.
+      const store = new InMemoryAiUsageStore({ [USER_ID]: 10 });
+      const execute = vi.fn(() => Promise.resolve(buildExecution()));
+      const policy = buildPolicy({
+        tier: UsageTier.Subscriber,
+        creditsPerCall: 0,
+        maxConcurrentAttempts: 3,
+      });
+
+      const results = await Promise.allSettled([
+        callGuard({
+          store,
+          execute,
+          policy,
+          idempotencyKey: "key-one",
+          requestFingerprint: "same-question",
+        }),
+        callGuard({
+          store,
+          execute,
+          policy,
+          idempotencyKey: "key-two-different",
+          requestFingerprint: "same-question",
+        }),
+      ]);
+
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const refused = results.find((r) => r.status === "rejected");
+      expect(
+        refused?.status === "rejected" &&
+          (refused.reason as AiGuardError).rejection,
+      ).toBe(AiGuardRejection.DuplicateInFlight);
+
+      // The whole point: the provider is paid once, not twice.
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+
     it("does not deduplicate once the dedupe window has passed", async () => {
       const store = new InMemoryAiUsageStore({ [USER_ID]: 3 });
       const execute = vi.fn(() => Promise.resolve(buildExecution()));

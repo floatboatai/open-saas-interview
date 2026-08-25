@@ -20,6 +20,15 @@ import type {
 const MAX_RESULT_JSON_LENGTH = 100_000;
 
 /**
+ * How many duplicate candidates to pull before ranking them.
+ *
+ * The index prefix already restricts this to one user's repeats of one exact
+ * request, so a handful is always enough to find both the newest settled match
+ * and any in-flight one.
+ */
+const DUPLICATE_CANDIDATE_LIMIT = 5;
+
+/**
  * True for a unique-constraint violation.
  *
  * Duck-typed on the error code instead of `instanceof
@@ -134,29 +143,55 @@ export const prismaAiUsageStore: AiUsageStore = {
     return count === 1;
   },
 
-  async findReplayableAttempt(input: {
+  async findDuplicateAttempt(input: {
     userId: string;
     operation: string;
     requestFingerprint: string;
-    since: Date;
+    settledSince: Date;
+    liveSince: Date;
+    createdBefore: Date;
+    idBefore: string;
     excludeAttemptId: string;
   }): Promise<AiAttempt | null> {
     // The `(userId, operation, requestFingerprint)` index prefix narrows this to
-    // the handful of times this user asked this exact question, so filtering
-    // and sorting those few rows on `settledAt` costs nothing.
-    const found = await prisma.aiUsageLog.findFirst({
+    // the handful of times this user asked this exact question, so filtering and
+    // ranking those few rows in memory costs nothing.
+    const candidates = await prisma.aiUsageLog.findMany({
       where: {
         userId: input.userId,
         operation: input.operation,
         requestFingerprint: input.requestFingerprint,
-        status: "succeeded",
-        resultJson: { not: null },
-        settledAt: { gte: input.since },
         id: { not: input.excludeAttemptId },
+        OR: [
+          {
+            status: "succeeded",
+            resultJson: { not: null },
+            settledAt: { gte: input.settledSince },
+          },
+          {
+            status: "pending",
+            startedAt: { gte: input.liveSince },
+            // Strictly older than the caller, so a simultaneous pair resolves
+            // to one winner instead of refusing both.
+            OR: [
+              { createdAt: { lt: input.createdBefore } },
+              { createdAt: input.createdBefore, id: { lt: input.idBefore } },
+            ],
+          },
+        ],
       },
-      orderBy: { settledAt: "desc" },
+      orderBy: { createdAt: "desc" },
+      take: DUPLICATE_CANDIDATE_LIMIT,
     });
-    return found ? toAiAttempt(found) : null;
+
+    // An answer we can hand back beats a refusal, so a settled match wins even
+    // when an in-flight one is more recent.
+    const settled = candidates.find(
+      (candidate) =>
+        candidate.status === "succeeded" && candidate.resultJson !== null,
+    );
+    const best = settled ?? candidates[0];
+    return best ? toAiAttempt(best) : null;
   },
 
   async countOlderLiveAttempts(input: {

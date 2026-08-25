@@ -41,17 +41,17 @@ Each step is one atomic statement whose _return value_ is the decision. Nothing
 holds a lock while the provider call is in flight, so this stays correct across
 multiple server processes.
 
-| #   | Step                                           | Refusal                            |
-| --- | ---------------------------------------------- | ---------------------------------- |
-| 1   | Claim the idempotency key (also the audit row) | `409 duplicate_in_flight`          |
-| 2   | Replay an identical recent request             | —                                  |
-| 3   | Refuse if calls are already in flight          | `429 too_many_concurrent_attempts` |
-| 4   | Refuse if over the request rate                | `429 rate_limited`                 |
-| 5   | Refuse if over today's spend ceiling           | `429 daily_spend_cap_reached`      |
-| 6   | Take a daily quota slot                        | `429 daily_quota_exhausted`        |
-| 7   | Reserve credits                                | `402 out_of_credits`               |
-| 8   | Call the provider                              | provider error, credits refunded   |
-| 9   | Record tokens, cost and result                 | —                                  |
+| #   | Step                                           | Refusal                                |
+| --- | ---------------------------------------------- | -------------------------------------- |
+| 1   | Claim the idempotency key (also the audit row) | `409 duplicate_in_flight`              |
+| 2   | Replay an identical recent request             | `409 duplicate_in_flight` if in flight |
+| 3   | Refuse if calls are already in flight          | `429 too_many_concurrent_attempts`     |
+| 4   | Refuse if over the request rate                | `429 rate_limited`                     |
+| 5   | Refuse if over today's spend ceiling           | `429 daily_spend_cap_reached`          |
+| 6   | Take a daily quota slot                        | `429 daily_quota_exhausted`            |
+| 7   | Reserve credits                                | `402 out_of_credits`                   |
+| 8   | Call the provider                              | provider error, credits refunded       |
+| 9   | Record tokens, cost and result                 | —                                      |
 
 The order matters: a duplicate submission never burns rate limit budget, and a
 rate-limited request never touches the credit balance.
@@ -65,10 +65,22 @@ They cover different failure modes, which is why all three exist:
 2. **Content fingerprint** — a stable hash of the arguments catches duplicates
    the client failed to label: a double click that minted two keys, the same form
    open in two tabs, a retry after a dropped socket.
-3. **Concurrency gate** — counts only attempts _older_ than this one, so a burst
-   of N simultaneous requests resolves deterministically: the oldest proceeds and
-   the rest are refused. Counting all pending attempts would let every request in
-   the burst see the same number and all pass.
+3. **Concurrency gate** — caps how many calls one user may have running at once.
+   This one is about resource use rather than double billing; it only limits
+   duplicates as a side effect.
+
+Layers 1 and 2 both cover the in-flight case as well as the settled one. A
+fingerprint match against a _pending_ attempt is refused with
+`409 duplicate_in_flight` rather than replayed, because there is no result to
+hand back yet. Without that, two concurrent identical requests carrying
+different idempotency keys are invisible to each other and both get billed —
+free-tier users were shielded only by the concurrency gate happening to be 1,
+while subscribers were exposed.
+
+Layers 2 and 3 both count only attempts _strictly older_ than the caller's,
+ordered by `(createdAt, id)`. Symmetric comparison is a trap here: if two
+simultaneous requests can each see the other, they either both pass or both
+fail. Strict ordering makes the oldest win and the rest back off.
 
 ## Rate limit vs. quota
 

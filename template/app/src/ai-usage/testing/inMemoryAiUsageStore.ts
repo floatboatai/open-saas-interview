@@ -16,6 +16,20 @@ interface StoredAttempt extends AiAttempt {
   attempts: number;
 }
 
+/** Total order on (createdAt, id), matching the SQL the real store runs. */
+function isStrictlyOlder(
+  attempt: StoredAttempt,
+  createdBefore: Date,
+  idBefore: string,
+): boolean {
+  const createdAtInMs = attempt.createdAt.getTime();
+  const boundaryInMs = createdBefore.getTime();
+  if (createdAtInMs < boundaryInMs) {
+    return true;
+  }
+  return createdAtInMs === boundaryInMs && attempt.id < idBefore;
+}
+
 interface StoredCounter {
   value: number;
   expiresAt: Date;
@@ -112,32 +126,54 @@ export class InMemoryAiUsageStore implements AiUsageStore {
     return true;
   }
 
-  async findReplayableAttempt(input: {
+  async findDuplicateAttempt(input: {
     userId: string;
     operation: string;
     requestFingerprint: string;
-    since: Date;
+    settledSince: Date;
+    liveSince: Date;
+    createdBefore: Date;
+    idBefore: string;
     excludeAttemptId: string;
   }): Promise<AiAttempt | null> {
-    const candidates = [...this.attempts.values()]
+    const matchesRequest = (attempt: StoredAttempt) =>
+      attempt.id !== input.excludeAttemptId &&
+      attempt.userId === input.userId &&
+      attempt.operation === input.operation &&
+      attempt.requestFingerprint === input.requestFingerprint;
+
+    const all = [...this.attempts.values()].filter(matchesRequest);
+
+    // Measured against settlement, not creation: see `AiUsageStore`.
+    const settled = all
       .filter(
         (attempt) =>
-          attempt.id !== input.excludeAttemptId &&
-          attempt.userId === input.userId &&
-          attempt.operation === input.operation &&
-          attempt.requestFingerprint === input.requestFingerprint &&
           attempt.status === "succeeded" &&
           attempt.resultJson !== null &&
-          // Measured against settlement, not creation: see `AiUsageStore`.
           attempt.settledAt !== null &&
-          attempt.settledAt.getTime() >= input.since.getTime(),
+          attempt.settledAt.getTime() >= input.settledSince.getTime(),
       )
       .sort(
         (left, right) =>
           (right.settledAt?.getTime() ?? 0) - (left.settledAt?.getTime() ?? 0),
       );
 
-    return candidates.length > 0 ? { ...candidates[0] } : null;
+    if (settled.length > 0) {
+      return { ...settled[0] };
+    }
+
+    const inFlight = all
+      .filter(
+        (attempt) =>
+          attempt.status === "pending" &&
+          attempt.startedAt.getTime() >= input.liveSince.getTime() &&
+          isStrictlyOlder(attempt, input.createdBefore, input.idBefore),
+      )
+      .sort(
+        (left, right) => right.startedAt.getTime() - left.startedAt.getTime(),
+      );
+
+    return inFlight.length > 0 ? { ...inFlight[0] } : null;
   }
 
   async countOlderLiveAttempts(input: {

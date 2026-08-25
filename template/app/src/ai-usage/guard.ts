@@ -158,16 +158,20 @@ export async function runGuardedAiCall<TResult>(
   // two keys, the same form submitted from two tabs, a retry after a dropped
   // socket. Without this, an idempotency key is only as good as the client.
   if (policy.dedupeWindowInSeconds > 0) {
-    const since = new Date(now.getTime() - policy.dedupeWindowInSeconds * 1000);
-    const priorAttempt = await store.findReplayableAttempt({
+    const duplicate = await store.findDuplicateAttempt({
       userId,
       operation,
       requestFingerprint,
-      since,
+      settledSince: new Date(
+        now.getTime() - policy.dedupeWindowInSeconds * 1000,
+      ),
+      liveSince: abandonedBefore,
+      createdBefore: attempt.createdAt,
+      idBefore: attempt.id,
       excludeAttemptId: attempt.id,
     });
 
-    if (priorAttempt?.resultJson != null) {
+    if (duplicate?.status === "succeeded" && duplicate.resultJson != null) {
       // Store the payload on this row too, so this attempt is itself replayable
       // and the audit trail shows what the caller received.
       await store.settleAttempt({
@@ -176,15 +180,27 @@ export async function runGuardedAiCall<TResult>(
         now,
         creditsCharged: 0,
         costInMicroUsd: 0,
-        resultJson: priorAttempt.resultJson,
-        replayedFromAttemptId: priorAttempt.id,
+        resultJson: duplicate.resultJson,
+        replayedFromAttemptId: duplicate.id,
       });
       return {
         kind: "replayed",
-        result: decodeResult(priorAttempt.resultJson),
+        result: decodeResult(duplicate.resultJson),
         attemptId: attempt.id,
         source: "fingerprint",
       };
+    }
+
+    if (duplicate?.status === "pending") {
+      // The same question is already being answered, by a request carrying a
+      // different idempotency key. Nothing above catches this: the keys do not
+      // collide, and the in-flight attempt has no result to replay yet.
+      //
+      // Refuse rather than wait. Waiting needs polling or a notification
+      // channel; refusing is one more condition on a query we already run, it
+      // fails closed, and it matches what a duplicate idempotency key already
+      // does. The caller loses this request but is never billed twice.
+      throw await refuse(AiGuardRejection.DuplicateInFlight);
     }
   }
 
