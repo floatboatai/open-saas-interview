@@ -18,7 +18,7 @@ import { prismaAiUsageStore } from "./prismaStore";
 
 //#region User-facing
 
-export interface MyAiUsage {
+export type MyAiUsage = {
   tier: UsagePolicy["tier"];
   credits: number;
   /** null when the user is not metered in credits (i.e. a subscriber). */
@@ -29,7 +29,7 @@ export interface MyAiUsage {
   dailySpendInMicroUsd: number;
   /** ISO timestamp at which the daily counters reset. */
   quotaResetsAt: string;
-}
+};
 
 /**
  * The user's own budget, so the UI can warn *before* a call is refused rather
@@ -98,7 +98,7 @@ function assertAdmin(user: { isAdmin: boolean } | undefined | null): void {
   }
 }
 
-export interface AiUsageOverview {
+export type AiUsageOverview = {
   /** Start of the UTC day these figures cover. */
   since: string;
   totalCalls: number;
@@ -117,7 +117,7 @@ export interface AiUsageOverview {
     spendInMicroUsd: number;
     calls: number;
   }[];
-}
+};
 
 /**
  * Today's cost and abuse picture, aggregated in the database rather than in
@@ -243,10 +243,10 @@ type GetPaginatedAiUsageLogsInput = z.infer<
   typeof getPaginatedAiUsageLogsInputSchema
 >;
 
-export interface PaginatedAiUsageLogs {
+export type PaginatedAiUsageLogs = {
   logs: AiUsageLogRow[];
   totalPages: number;
-}
+};
 
 export const getPaginatedAiUsageLogs: GetPaginatedAiUsageLogs<
   GetPaginatedAiUsageLogsInput,
