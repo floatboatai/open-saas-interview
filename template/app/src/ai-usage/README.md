@@ -15,6 +15,10 @@ both decrement — leaving the balance at `-1` and us with two bills. There was
 also no rate limit, no per-day ceiling, no protection against a double-clicked
 button, and no record of what any of it cost.
 
+For the full pipeline in pseudocode, every race it resolves, every time window it
+consults, and the invariants that must keep holding, see
+[`DESIGN.md`](./DESIGN.md).
+
 ## Adding the guard to an operation
 
 ```ts
