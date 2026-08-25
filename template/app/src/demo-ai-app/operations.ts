@@ -16,9 +16,12 @@ import type { AiExecutionResult } from "../ai-usage/guard";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-
-const OPENAI_MODEL = "gpt-3.5-turbo";
+// `OPENAI_BASE_URL` defaults to OpenAI's own endpoint, so this is a direct call
+// unless an operator points it at a proxy or a compatible self-hosted endpoint.
+const openAi = new OpenAI({
+  apiKey: env.OPENAI_API_KEY,
+  baseURL: env.OPENAI_BASE_URL,
+});
 
 //#region Actions
 const generateGptResponseInputSchema = z.object({
@@ -250,7 +253,7 @@ async function generateScheduleWithGpt(
   }));
 
   const completion = await openAi.chat.completions.create({
-    model: OPENAI_MODEL, // you can use any model here, e.g. 'gpt-3.5-turbo', 'gpt-4', etc.
+    model: env.OPENAI_MODEL,
     messages: [
       {
         role: "system",
@@ -298,7 +301,7 @@ async function generateScheduleWithGpt(
     result: generatedScheduleSchema.parse(JSON.parse(gptArguments)),
     // Report the model the API actually served, not the one we asked for: an
     // alias can resolve to something priced differently.
-    model: completion.model ?? OPENAI_MODEL,
+    model: completion.model ?? env.OPENAI_MODEL,
     promptTokens: completion.usage?.prompt_tokens ?? 0,
     completionTokens: completion.usage?.completion_tokens ?? 0,
   };
