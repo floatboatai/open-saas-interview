@@ -5,6 +5,9 @@ to use it. This one is the long version: exactly what runs, every race it
 resolves, every clock it consults, and the invariants that must keep holding.
 
 Read this before changing `guard.ts` or either `AiUsageStore` implementation.
+[`CONCURRENCY.md`](./CONCURRENCY.md) goes one layer lower still: the actual SQL
+each step runs, what Postgres does with it, and the empirical evidence that it
+works.
 
 ## The pipeline in pseudocode
 
@@ -138,6 +141,8 @@ runGuardedAiCall(userId, operation, idempotencyKey, args, policy, now):
 Every place two requests can collide, and what resolves it. There is no
 `SELECT ... FOR UPDATE` and no serialisable transaction anywhere: each row is a
 conditional write whose affected-row count or returned value is the verdict.
+For the statements themselves, session-by-session timelines, and which lock each
+one actually takes, see [`CONCURRENCY.md`](./CONCURRENCY.md).
 
 | #   | Race                                      | Primitive                                                 | Who wins                                            |
 | --- | ----------------------------------------- | --------------------------------------------------------- | --------------------------------------------------- |
@@ -279,5 +284,6 @@ Stated plainly so nobody rediscovers them the hard way.
 | What a call costs                         | `pricing.ts`                      |
 | How duplicates are detected               | `fingerprint.ts`                  |
 | What the database actually does           | `prismaStore.ts`                  |
+| The SQL, the locks, the proof it works    | `CONCURRENCY.md`                  |
 | How to fake all of it in a test           | `testing/inMemoryAiUsageStore.ts` |
 | Which HTTP status a refusal maps to       | `errors.ts`                       |

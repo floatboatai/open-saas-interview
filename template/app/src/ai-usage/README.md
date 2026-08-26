@@ -17,7 +17,9 @@ button, and no record of what any of it cost.
 
 For the full pipeline in pseudocode, every race it resolves, every time window it
 consults, and the invariants that must keep holding, see
-[`DESIGN.md`](./DESIGN.md).
+[`DESIGN.md`](./DESIGN.md). For the SQL underneath — the exact statements, the
+locks Postgres takes, and the measurements that confirm the behaviour — see
+[`CONCURRENCY.md`](./CONCURRENCY.md).
 
 ## Adding the guard to an operation
 
