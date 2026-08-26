@@ -1,0 +1,57 @@
+import { createHash } from "node:crypto";
+
+/**
+ * JSON with object keys sorted at every depth, so that `{a, b}` and `{b, a}`
+ * hash identically. Without this, two clients sending semantically identical
+ * arguments would look like different requests and both get billed.
+ *
+ * Arrays keep their order: `[1, 2]` and `[2, 1]` really are different requests.
+ */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    // `undefined` is not valid JSON but can appear on optional fields; folding
+    // it to `null` keeps the output a parseable, total function of the input.
+    return JSON.stringify(value ?? null);
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>)
+    // Drop `undefined` values so that `{a: 1}` and `{a: 1, b: undefined}` match,
+    // which is what happens when an optional field is simply omitted.
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([leftKey], [rightKey]) => (leftKey < rightKey ? -1 : 1));
+
+  const body = entries
+    .map(
+      ([key, entryValue]) =>
+        `${JSON.stringify(key)}:${stableStringify(entryValue)}`,
+    )
+    .join(",");
+
+  return `{${body}}`;
+}
+
+/**
+ * Stable content hash of an AI request, used to catch duplicate calls the client
+ * did not label with an idempotency key (a double click that generated two keys,
+ * a user hitting the same button on two tabs, a retry after a dropped socket).
+ *
+ * Truncated to 32 hex chars: that is 128 bits of the digest, far past the point
+ * where a collision between two of one user's requests within a 60 second window
+ * is a realistic concern, and it keeps the index narrow.
+ */
+export function fingerprintRequest(operation: string, args: unknown): string {
+  return (
+    createHash("sha256")
+      // A NUL separator, written as an escape so this file stays plain text.
+      // It cannot occur in `operation`, so no pair of distinct (operation,
+      // args) inputs can concatenate into the same string -- without it,
+      // ("ab", x) and ("a", y) could collide whenever "b" + x equals y.
+      .update(`${operation}\u0000${stableStringify(args)}`)
+      .digest("hex")
+      .slice(0, 32)
+  );
+}

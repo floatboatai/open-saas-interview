@@ -5,13 +5,15 @@ import {
   deleteTask,
   generateGptResponse,
   getAllTasksByUser,
+  getMyAiUsage,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { formatMicroUsd } from "../ai-usage/pricing";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -49,6 +51,7 @@ export function DemoAppPage() {
         {/* begin AI-powered Todo List */}
         <Card className="bg-muted/10 my-8">
           <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
+            <AiBudgetSummary />
             <NewTaskForm handleCreateTask={createTask} />
           </CardContent>
         </Card>
@@ -56,6 +59,77 @@ export function DemoAppPage() {
       </div>
     </div>
   );
+}
+
+/**
+ * Shows the user's remaining AI budget.
+ *
+ * Worth the extra query: without it the first sign that a limit exists is a
+ * refused request, which reads as a bug rather than a policy.
+ */
+function AiBudgetSummary() {
+  const { data: usage } = useQuery(getMyAiUsage);
+
+  if (!usage) {
+    return null;
+  }
+
+  const callsRemaining = Math.max(
+    0,
+    usage.dailyCallQuota - usage.dailyCallsUsed,
+  );
+  const isRunningLow = callsRemaining <= 2;
+
+  return (
+    <div className="text-muted-foreground flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+      {usage.creditsPerCall > 0 && (
+        <span data-testid="ai-budget-credits">
+          <span className="text-foreground font-medium">{usage.credits}</span>{" "}
+          credits
+        </span>
+      )}
+      <span
+        data-testid="ai-budget-daily-calls"
+        className={cn({ "text-destructive": isRunningLow })}
+      >
+        <span className="font-medium">{callsRemaining}</span> of{" "}
+        {usage.dailyCallQuota} requests left today
+      </span>
+      <span>
+        {formatMicroUsd(usage.dailySpendInMicroUsd)} of{" "}
+        {formatMicroUsd(usage.dailySpendCapInMicroUsd)} spent
+      </span>
+    </div>
+  );
+}
+
+/** Shape of the errors Wasp operations reject with. */
+interface OperationError {
+  statusCode?: number;
+  message?: string;
+  data?: {
+    rejectionReason?: string;
+    retryAfterInSeconds?: number;
+  };
+}
+
+function readOperationError(error: unknown): OperationError {
+  if (error === null || typeof error !== "object") {
+    return {};
+  }
+  const { statusCode, message, data } = error as OperationError;
+  return { statusCode, message, data };
+}
+
+/** Turns a retry delay into something a person can act on. */
+function formatRetryDelay(retryAfterInSeconds: number): string {
+  if (retryAfterInSeconds < 60) {
+    return `${retryAfterInSeconds} seconds`;
+  }
+  if (retryAfterInSeconds < 60 * 60) {
+    return `${Math.ceil(retryAfterInSeconds / 60)} minutes`;
+  }
+  return `${Math.ceil(retryAfterInSeconds / (60 * 60))} hours`;
 }
 
 function NewTaskForm({
@@ -133,6 +207,43 @@ function NewTaskForm({
   const { data: tasks, isLoading: isTasksLoading } =
     useQuery(getAllTasksByUser);
 
+  // Identifies "the same request". Changing the hours or editing a task makes
+  // the next generation a genuinely new call rather than a retry of the old one.
+  const requestSignature = useMemo(
+    () =>
+      JSON.stringify({
+        hours: todaysHours,
+        tasks: (tasks ?? []).map((task) => [
+          task.id,
+          task.description,
+          task.time,
+        ]),
+      }),
+    [todaysHours, tasks],
+  );
+
+  const idempotencyKeyRef = useRef<{
+    signature: string;
+    key: string;
+  } | null>(null);
+
+  /**
+   * One idempotency key per logical request.
+   *
+   * Held across failures so a retry is recognised as the same call and cannot be
+   * billed twice, and dropped after a success so that deliberately asking again
+   * is a new request rather than a permanent replay of the first answer.
+   */
+  const takeIdempotencyKey = (): string => {
+    if (idempotencyKeyRef.current?.signature !== requestSignature) {
+      idempotencyKeyRef.current = {
+        signature: requestSignature,
+        key: crypto.randomUUID(),
+      };
+    }
+    return idempotencyKeyRef.current.key;
+  };
+
   const handleSubmit = async () => {
     try {
       await handleCreateTask({ description });
@@ -149,15 +260,20 @@ function NewTaskForm({
       setIsPlanGenerating(true);
       const response = await generateGptResponse({
         hours: todaysHours,
+        idempotencyKey: takeIdempotencyKey(),
       });
       if (response) {
         setResponse(response);
       }
+      // Succeeded, so the next click is a new request, not a retry of this one.
+      idempotencyKeyRef.current = null;
     } catch (err) {
-      const statusCode =
-        err && typeof err === "object" && "statusCode" in err
-          ? err.statusCode
-          : undefined;
+      const { statusCode, message, data } = readOperationError(err);
+      const retryHint =
+        data?.retryAfterInSeconds !== undefined
+          ? ` Try again in ${formatRetryDelay(data.retryAfterInSeconds)}.`
+          : "";
+
       if (statusCode === 402) {
         toast({
           title: "⚠️ You are out of credits!",
@@ -175,11 +291,25 @@ function NewTaskForm({
             </ToastAction>
           ),
         });
+      } else if (statusCode === 429) {
+        // Over a rate limit, daily quota or spend cap. The server tells us which
+        // and for how long, so pass that on instead of a generic failure.
+        toast({
+          title: "⏳ Slow down",
+          description: `${message ?? "Too many AI requests."}${retryHint}`,
+        });
+      } else if (statusCode === 409) {
+        toast({
+          title: "⏳ Already running",
+          description:
+            message ?? "This request is already being processed. Hang tight.",
+        });
       } else {
         toast({
           title: "Error",
           description:
-            err instanceof Error ? err.message : "Something went wrong",
+            message ??
+            (err instanceof Error ? err.message : "Something went wrong"),
           variant: "destructive",
         });
       }
@@ -243,6 +373,10 @@ function NewTaskForm({
                 <Input
                   type="number"
                   id="time"
+                  // Distinct hook for tests: `id="time"` is also used by every
+                  // task row's time input, so an `input[id="time"]` selector is
+                  // ambiguous once the list is non-empty.
+                  data-testid="todays-hours-input"
                   step={0.5}
                   min={1}
                   max={24}
