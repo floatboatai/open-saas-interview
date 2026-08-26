@@ -8,6 +8,10 @@ import { createRandomUser, logUserIn, signUserUp, type User } from "./utils";
  * the UI disables the button while a request is in flight — which is exactly the
  * client-side protection an abusive caller would skip. The point of the guard is
  * that the server holds the line on its own.
+ *
+ * These require a working OPENAI_API_KEY: the guard's decisions are immediate,
+ * but the calls it admits are real, so a suite run costs real credits and real
+ * money. They are not part of the default CI run for that reason.
  */
 
 const API_URL = process.env.REACT_APP_API_URL ?? "http://localhost:3001";
@@ -51,10 +55,32 @@ function generateSchedule(options: {
       Authorization: `Bearer ${sessionId}`,
       "Content-Type": "application/json",
     },
-    data: { hours: options.hours ?? 8, idempotencyKey: options.idempotencyKey },
+    // Wasp operation endpoints speak SuperJSON, so the arguments go inside a
+    // `json` envelope. A bare object is parsed as `undefined` arguments and the
+    // operation rejects it before the guard is ever reached.
+    data: {
+      json: {
+        hours: options.hours ?? 8,
+        idempotencyKey: options.idempotencyKey,
+      },
+    },
     // OpenAI can be slow; the guard's own decisions are immediate.
     timeout: 60_000,
   });
+}
+
+/**
+ * Unwrap a SuperJSON response envelope.
+ *
+ * Successful operation responses are wrapped in `{ json, meta }`; error
+ * responses from `HttpError` are plain. Accepting both keeps the assertions
+ * readable without asserting which shape a given status code produces.
+ */
+function unwrap(body: unknown): any {
+  if (body !== null && typeof body === "object" && "json" in body) {
+    return (body as { json: unknown }).json;
+  }
+  return body;
 }
 
 async function readCredits(): Promise<number> {
@@ -84,7 +110,7 @@ test.describe("AI usage guard", () => {
 
     // The replay must be byte-identical — that is what makes it a replay rather
     // than a second, differently-worded answer.
-    expect(await second.json()).toEqual(await first.json());
+    expect(unwrap(await second.json())).toEqual(unwrap(await first.json()));
     expect(await readCredits()).toBe(creditsBefore - 1);
   });
 
@@ -130,7 +156,7 @@ test.describe("AI usage guard", () => {
       `expected a 429 within ${MAX_ATTEMPTS} rapid requests on the free tier`,
     ).toBeTruthy();
 
-    const body = await refused!.json();
+    const body = unwrap(await refused!.json());
     // The reason is what lets a client tell "slow down" from "you have run out",
     // and the delay is what lets it show a countdown instead of a shrug.
     expect(body.data?.rejectionReason).toBeTruthy();
