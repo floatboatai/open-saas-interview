@@ -26,6 +26,7 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  videoRenderJobs           VideoRenderJob[]
 }
 
 model GptResponse {
@@ -109,3 +110,38 @@ model ContactFormMessage {
   isRead                    Boolean         @default(false)
   repliedAt                 DateTime?
 }
+
+model VideoRenderJob {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  user                      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                    String
+
+  title                     String          @default("Untitled Animation")
+  htmlContent               String          @db.Text
+  durationSeconds           Int             @default(5)
+  fps                       Int             @default(30)
+  width                     Int             @default(1280)
+  height                    Int             @default(720)
+  format                    String          @default("MP4")
+
+  status                    String          @default("PENDING")
+  progress                  Int             @default(0)
+  currentStep               String?
+
+  videoUrl                  String?         @db.Text
+  videoSize                 Int?
+  mimeType                  String?
+
+  retryCount                Int             @default(0)
+  maxRetries                Int             @default(3)
+  errorMessage              String?         @db.Text
+  startedAt                 DateTime?
+  completedAt               DateTime?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
