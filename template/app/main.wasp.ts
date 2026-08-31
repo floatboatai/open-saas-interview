@@ -5,6 +5,7 @@ import { NotFoundPage } from "./src/client/components/NotFoundPage" with { type:
 import { serverEnvValidationSchema } from "./src/env" with { type: "ref" };
 import { LandingPage } from "./src/landing-page/LandingPage" with { type: "ref" };
 import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" };
+import { setupFn } from "./src/server/setup" with { type: "ref" };
 
 import { adminSpec } from "./src/admin/admin.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
@@ -15,6 +16,7 @@ import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
 import { paymentSpec } from "./src/payment/payment.wasp";
 import { emailSender } from "./src/server/emailSender.wasp";
 import { userSpec } from "./src/user/user.wasp";
+import { videoExportSpec } from "./src/video-export/video-export.wasp";
 
 export default app({
   name: "OpenSaaS",
@@ -34,6 +36,7 @@ export default app({
   },
   server: {
     envValidationSchema: serverEnvValidationSchema,
+    setupFn: setupFn,
   },
   emailSender,
   spec: [
@@ -48,5 +51,6 @@ export default app({
     fileUploadSpec,
     analyticsSpec,
     adminSpec,
+    videoExportSpec,
   ],
 });
