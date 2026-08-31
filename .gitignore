@@ -1,10 +1,53 @@
 # Dependencies
 node_modules/
+.pnpm-store/
 
-# macOS-specific files.
+# Environment Variables & Secrets
+.env
+.env.local
+.env.*.local
+.env.server
+.env.client
+
+# Generated Video Output (Keep directory structure via .gitkeep)
+public/rendered-videos/*
+!public/rendered-videos/.gitkeep
+template/app/public/rendered-videos/*
+!template/app/public/rendered-videos/.gitkeep
+
+# Build Artifacts & Caches
+dist/
+build/
+.output/
+.temp/
+.vite/
+.astro/
+.wasp/
+
+# Test Coverage & Reports
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS & Editor specific files
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+.idea/
 
-# We want to keep the template clean from the usual build artifacts.
-# We also don't want to ship these ignore rules to the users.
+# Template clean rules
 template/app/migrations
 template/app/package-lock.json
