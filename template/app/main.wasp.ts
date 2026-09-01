@@ -9,6 +9,7 @@ import { seedMockUsers } from "./src/server/scripts/dbSeeds" with { type: "ref" 
 import { adminSpec } from "./src/admin/admin.wasp";
 import { analyticsSpec } from "./src/analytics/analytics.wasp";
 import { authConfig, authSpec } from "./src/auth/auth.wasp";
+import { blogSpec } from "./src/blog/blog.wasp";
 import { head } from "./src/client/head.wasp";
 import { demoAiAppSpec } from "./src/demo-ai-app/demo-ai-app.wasp";
 import { fileUploadSpec } from "./src/file-upload/file-upload.wasp";
@@ -19,7 +20,7 @@ import { userSpec } from "./src/user/user.wasp";
 export default app({
   name: "OpenSaaS",
   wasp: { version: "^0.25.0" },
-  title: "My Open SaaS App",
+  title: "Your SaaS",
   head,
   auth: authConfig,
   db: {
@@ -42,6 +43,7 @@ export default app({
     route("LandingPageRoute", "/", page(LandingPage), { prerender: true }),
     route("NotFoundRoute", "*", page(NotFoundPage)),
     authSpec,
+    blogSpec,
     userSpec,
     demoAiAppSpec,
     paymentSpec,

@@ -3,6 +3,7 @@ import { defineEnvValidationSchema } from "wasp/env";
 import * as z from "zod";
 import { googleAnalyticsEnvSchema, plausibleEnvSchema } from "./analytics/env";
 import { authEnvSchema } from "./auth/env";
+import { blogEnvSchema } from "./blog/env";
 import { demoAiAppEnvSchema } from "./demo-ai-app/env";
 import { fileUploadEnvSchema } from "./file-upload/env";
 import { lemonSqueezyEnvSchema } from "./payment/lemonSqueezy/env";
@@ -19,6 +20,7 @@ import { stripeEnvSchema } from "./payment/stripe/env";
 export const serverEnvValidationSchema = defineEnvValidationSchema(
   z.object({
     ...authEnvSchema.shape,
+    ...blogEnvSchema.shape,
     ...stripeEnvSchema.shape,
     ...lemonSqueezyEnvSchema.shape,
     ...polarEnvSchema.shape,

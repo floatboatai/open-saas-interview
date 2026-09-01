@@ -16,12 +16,14 @@ import { CookieConsentBanner } from "./components/cookie-consent/Banner";
  */
 export function App() {
   const location = useLocation();
+  const isPublicBlogPage = location.pathname.startsWith("/blog");
   const isMarketingPage = useMemo(() => {
     return (
       location.pathname === routes.LandingPageRoute.to ||
-      location.pathname === routes.PricingPageRoute.to
+      location.pathname === routes.PricingPageRoute.to ||
+      isPublicBlogPage
     );
-  }, [location]);
+  }, [isPublicBlogPage, location.pathname]);
 
   const navigationItems = isMarketingPage
     ? marketingNavigationItems
@@ -50,7 +52,7 @@ export function App() {
 
   return (
     <>
-      <div className="bg-background text-foreground min-h-screen">
+      <div className="min-h-screen bg-background text-foreground">
         {isAdminDashboard ? (
           <Outlet />
         ) : (
@@ -58,7 +60,13 @@ export function App() {
             {shouldDisplayAppNavBar && (
               <NavBar navigationItems={navigationItems} />
             )}
-            <div className="max-w-(--breakpoint-2xl) mx-auto">
+            <div
+              className={
+                isPublicBlogPage
+                  ? "w-full max-w-none"
+                  : "max-w-(--breakpoint-2xl) mx-auto"
+              }
+            >
               <Outlet />
             </div>
           </>

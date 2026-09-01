@@ -1,10 +1,8 @@
 import { routes } from "wasp/client/router";
-import { BlogUrl, DocsUrl } from "../../../shared/common";
 import type { NavigationItem } from "./NavBar";
 
 const staticNavigationItems: NavigationItem[] = [
-  { name: "Documentation", to: DocsUrl },
-  { name: "Blog", to: BlogUrl },
+  { name: "Blog", to: routes.BlogIndexRoute.to },
 ];
 
 export const marketingNavigationItems: NavigationItem[] = [

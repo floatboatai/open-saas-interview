@@ -4,6 +4,7 @@ import { useAuth } from "wasp/client/auth";
 import {
   getPaginatedUsers,
   updateIsUserAdminById,
+  updateUserBlogRoleById,
   useQuery,
 } from "wasp/client/operations";
 import { type User } from "wasp/entities";
@@ -36,6 +37,30 @@ function AdminSwitch({ id, isAdmin }: Pick<User, "id" | "isAdmin">) {
       }
       disabled={isCurrentUser}
     />
+  );
+}
+
+const blogRoles = ["VIEWER", "AUTHOR", "EDITOR"] as const;
+
+function BlogRoleSelect({ id, blogRole }: Pick<User, "id" | "blogRole">) {
+  return (
+    <Select
+      value={blogRole}
+      onValueChange={(value: User["blogRole"]) =>
+        updateUserBlogRoleById({ id, blogRole: value })
+      }
+    >
+      <SelectTrigger className="w-32" aria-label="CMS role">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {blogRoles.map((role) => (
+          <SelectItem key={role} value={role}>
+            {role[0] + role.slice(1).toLowerCase()}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -91,14 +116,14 @@ export function UsersTable() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="border-border bg-card rounded-sm border shadow-sm">
-        <div className="bg-muted/40 flex w-full flex-col items-start justify-between gap-3 p-6">
+      <div className="rounded-sm border border-border bg-card shadow-sm">
+        <div className="flex w-full flex-col items-start justify-between gap-3 bg-muted/40 p-6">
           <span className="text-sm font-medium">Filters:</span>
           <div className="flex w-full items-center justify-between gap-3 px-2">
             <div className="relative flex items-center gap-3">
               <Label
                 htmlFor="email-filter"
-                className="text-muted-foreground text-sm"
+                className="text-sm text-muted-foreground"
               >
                 email:
               </Label>
@@ -113,7 +138,7 @@ export function UsersTable() {
               />
               <Label
                 htmlFor="status-filter"
-                className="text-muted-foreground ml-2 text-sm"
+                className="ml-2 text-sm text-muted-foreground"
               >
                 status:
               </Label>
@@ -131,7 +156,7 @@ export function UsersTable() {
                         {subscriptionStatusFilter.length > 0 && (
                           <button
                             onClick={clearAllStatusFilters}
-                            className="text-muted-foreground hover:text-foreground text-xs"
+                            className="text-xs text-muted-foreground hover:text-foreground"
                           >
                             Clear all
                           </button>
@@ -192,7 +217,7 @@ export function UsersTable() {
               <div className="flex items-center gap-2">
                 <Label
                   htmlFor="admin-filter"
-                  className="text-muted-foreground ml-2 text-sm"
+                  className="ml-2 text-sm text-muted-foreground"
                 >
                   isAdmin:
                 </Label>
@@ -218,7 +243,7 @@ export function UsersTable() {
             </div>
             {data?.totalPages && (
               <div className="flex max-w-60 flex-row items-center">
-                <span className="text-md text-foreground mr-2">page</span>
+                <span className="text-md mr-2 text-foreground">page</span>
                 <Input
                   type="number"
                   min={1}
@@ -244,8 +269,8 @@ export function UsersTable() {
             )}
           </div>
           {hasActiveFilters && (
-            <div className="border-border flex items-center gap-2 px-2 pt-2">
-              <span className="text-muted-foreground text-sm font-medium">
+            <div className="flex items-center gap-2 border-border px-2 pt-2">
+              <span className="text-sm font-medium text-muted-foreground">
                 Active Filters:
               </span>
               <div className="flex flex-wrap gap-2">
@@ -265,7 +290,7 @@ export function UsersTable() {
           )}
         </div>
 
-        <div className="border-border py-4.5 grid grid-cols-9 border-t-4 px-4 md:px-6">
+        <div className="py-4.5 grid grid-cols-11 border-t-4 border-border px-4 md:px-6">
           <div className="col-span-3 flex items-center">
             <p className="font-medium">Email / Username</p>
           </div>
@@ -274,6 +299,9 @@ export function UsersTable() {
           </div>
           <div className="col-span-2 flex items-center">
             <p className="font-medium">Stripe ID</p>
+          </div>
+          <div className="col-span-2 flex items-center">
+            <p className="font-medium">CMS Role</p>
           </div>
           <div className="col-span-1 flex items-center">
             <p className="font-medium">Is Admin</p>
@@ -288,26 +316,29 @@ export function UsersTable() {
           data.users.map((user) => (
             <div
               key={user.id}
-              className="py-4.5 grid grid-cols-9 gap-4 px-4 md:px-6"
+              className="py-4.5 grid grid-cols-11 gap-4 px-4 md:px-6"
             >
               <div className="col-span-3 flex items-center">
                 <div className="flex flex-col gap-1">
-                  <p className="text-foreground text-sm">{user.email}</p>
-                  <p className="text-foreground text-sm">{user.username}</p>
+                  <p className="text-sm text-foreground">{user.email}</p>
+                  <p className="text-sm text-foreground">{user.username}</p>
                 </div>
               </div>
               <div className="col-span-2 flex items-center">
-                <p className="text-foreground text-sm">
+                <p className="text-sm text-foreground">
                   {user.subscriptionStatus}
                 </p>
               </div>
               <div className="col-span-2 flex items-center">
-                <p className="text-muted-foreground text-sm">
+                <p className="text-sm text-muted-foreground">
                   {user.paymentProcessorUserId}
                 </p>
               </div>
+              <div className="col-span-2 flex items-center">
+                <BlogRoleSelect {...user} />
+              </div>
               <div className="col-span-1 flex items-center">
-                <div className="text-foreground text-sm">
+                <div className="text-sm text-foreground">
                   <AdminSwitch {...user} />
                 </div>
               </div>

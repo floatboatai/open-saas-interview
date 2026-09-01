@@ -2,11 +2,20 @@ import { faker } from "@faker-js/faker";
 import type { PrismaClient } from "@prisma/client";
 import { type User } from "wasp/entities";
 import {
+  createProviderId,
+  sanitizeAndSerializeProviderData,
+} from "wasp/server/auth";
+import {
   getSubscriptionPaymentPlanIds,
   SubscriptionStatus,
 } from "../../payment/plans";
 
 type MockUserData = Omit<User, "id">;
+
+export const localCmsDemoAccount = {
+  email: "admin@example.com",
+  password: "Interview-CMS-2026!",
+} as const;
 
 /**
  * This function, which we've imported in `app.db.seeds` in the `main.wasp` file,
@@ -14,9 +23,82 @@ type MockUserData = Omit<User, "id">;
  * For more info see: https://wasp.sh/docs/data-model/backends#seeding-the-database
  */
 export async function seedMockUsers(prismaClient: PrismaClient) {
+  await seedLocalCmsDemoUser(prismaClient);
+
   await Promise.all(
     generateMockUsersData(50).map((data) => prismaClient.user.create({ data })),
   );
+}
+
+async function seedLocalCmsDemoUser(prismaClient: PrismaClient) {
+  const providerId = createProviderId("email", localCmsDemoAccount.email);
+  const providerData = await sanitizeAndSerializeProviderData({
+    hashedPassword: localCmsDemoAccount.password,
+    isEmailVerified: true,
+    emailVerificationSentAt: null,
+    passwordResetSentAt: null,
+  });
+  const existingIdentity = await prismaClient.authIdentity.findUnique({
+    where: { providerName_providerUserId: providerId },
+  });
+
+  if (existingIdentity) {
+    await prismaClient.$transaction([
+      prismaClient.authIdentity.update({
+        where: { providerName_providerUserId: providerId },
+        data: { providerData },
+      }),
+      prismaClient.user.update({
+        where: { email: localCmsDemoAccount.email },
+        data: { isAdmin: true, blogRole: "EDITOR" },
+      }),
+    ]);
+    return;
+  }
+
+  const existingUser = await prismaClient.user.findUnique({
+    where: { email: localCmsDemoAccount.email },
+  });
+
+  if (existingUser) {
+    await prismaClient.auth.create({
+      data: {
+        user: { connect: { id: existingUser.id } },
+        identities: {
+          create: {
+            providerName: providerId.providerName,
+            providerUserId: providerId.providerUserId,
+            providerData,
+          },
+        },
+      },
+    });
+    await prismaClient.user.update({
+      where: { id: existingUser.id },
+      data: { isAdmin: true, blogRole: "EDITOR" },
+    });
+    return;
+  }
+
+  await prismaClient.user.create({
+    data: {
+      email: localCmsDemoAccount.email,
+      username: "cms-admin",
+      isAdmin: true,
+      blogRole: "EDITOR",
+      auth: {
+        create: {
+          identities: {
+            create: {
+              providerName: providerId.providerName,
+              providerUserId: providerId.providerUserId,
+              providerData,
+            },
+          },
+        },
+      },
+    },
+  });
 }
 
 function generateMockUsersData(numOfUsers: number): MockUserData[] {
@@ -43,6 +125,7 @@ function generateMockUserData(): MockUserData {
     username: faker.internet.userName({ firstName, lastName }),
     createdAt,
     isAdmin: false,
+    blogRole: "VIEWER",
     credits,
     subscriptionStatus,
     lemonSqueezyCustomerPortalUrl: null,

@@ -1,9 +1,10 @@
-import { type Prisma } from "@prisma/client";
+import { BlogRole, type Prisma } from "@prisma/client";
 import { type User } from "wasp/entities";
 import { HttpError, prisma } from "wasp/server";
 import {
   type GetPaginatedUsers,
   type UpdateIsUserAdminById,
+  type UpdateUserBlogRoleById,
 } from "wasp/server/operations";
 import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
@@ -45,6 +46,30 @@ export const updateIsUserAdminById: UpdateIsUserAdminById<
   });
 };
 
+const updateUserBlogRoleByIdInputSchema = z.object({
+  id: z.string().uuid(),
+  blogRole: z.nativeEnum(BlogRole),
+});
+
+export const updateUserBlogRoleById: UpdateUserBlogRoleById<
+  z.infer<typeof updateUserBlogRoleByIdInputSchema>,
+  User
+> = async (rawArgs, context) => {
+  const { id, blogRole } = ensureArgsSchemaOrThrowHttpError(
+    updateUserBlogRoleByIdInputSchema,
+    rawArgs,
+  );
+  if (!context.user) throw new HttpError(401, "Authentication is required.");
+  if (!context.user.isAdmin) {
+    throw new HttpError(403, "Only Admins can manage CMS roles.");
+  }
+
+  return context.entities.User.update({
+    where: { id },
+    data: { blogRole },
+  });
+};
+
 type GetPaginatedUsersOutput = {
   users: Pick<
     User,
@@ -54,6 +79,7 @@ type GetPaginatedUsersOutput = {
     | "subscriptionStatus"
     | "paymentProcessorUserId"
     | "isAdmin"
+    | "blogRole"
   >[];
   totalPages: number;
 };
@@ -138,6 +164,7 @@ export const getPaginatedUsers: GetPaginatedUsers<
       email: true,
       username: true,
       isAdmin: true,
+      blogRole: true,
       subscriptionStatus: true,
       paymentProcessorUserId: true,
     },
