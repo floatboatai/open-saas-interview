@@ -8,6 +8,8 @@ import {
   useQuery,
 } from "wasp/client/operations";
 import { routes } from "wasp/client/router";
+import { SeoTitle } from "../blog/SeoTitle";
+import { publicSiteUrl, SITE_NAME } from "../blog/site";
 import { Alert, AlertDescription } from "../client/components/ui/alert";
 import { Button } from "../client/components/ui/button";
 import {
@@ -119,17 +121,18 @@ export function PricingPage() {
 
   return (
     <div className="py-10 lg:mt-10">
+      <PricingStructuredData />
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
         <div id="pricing" className="mx-auto max-w-4xl text-center">
-          <h2 className="text-foreground mt-2 text-4xl font-bold tracking-tight sm:text-5xl">
+          <h2 className="mt-2 text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
             Pick your <span className="text-primary">pricing</span>
           </h2>
         </div>
-        <p className="text-muted-foreground mx-auto mt-6 max-w-2xl text-center text-lg leading-8">
+        <p className="mx-auto mt-6 max-w-2xl text-center text-lg leading-8 text-muted-foreground">
           Choose between Stripe, LemonSqueezy or Polar as your payment provider.
           Just add your Product IDs! Try it out below with test credit card
           number <br />
-          <span className="bg-muted text-muted-foreground rounded-md px-2 py-1 font-mono text-sm">
+          <span className="rounded-md bg-muted px-2 py-1 font-mono text-sm text-muted-foreground">
             4242 4242 4242 4242 4242
           </span>
         </p>
@@ -145,9 +148,9 @@ export function PricingPage() {
               className={cn(
                 "relative flex grow flex-col justify-between overflow-hidden transition-all duration-300 hover:shadow-lg",
                 {
-                  "ring-primary bg-transparent! ring-2":
+                  "bg-transparent! ring-2 ring-primary":
                     planId === bestDealPaymentPlanId,
-                  "ring-border ring-1 lg:my-8":
+                  "ring-1 ring-border lg:my-8":
                     planId !== bestDealPaymentPlanId,
                 },
               )}
@@ -158,7 +161,7 @@ export function PricingPage() {
                   aria-hidden="true"
                 >
                   <div
-                    className="from-primary/40 via-primary/20 to-primary/10 bg-linear-to-br absolute h-full w-full opacity-30"
+                    className="bg-linear-to-br absolute h-full w-full from-primary/40 via-primary/20 to-primary/10 opacity-30"
                     style={{
                       clipPath: "circle(670% at 50% 50%)",
                     }}
@@ -169,31 +172,31 @@ export function PricingPage() {
                 <div className="flex items-center justify-between gap-x-4">
                   <CardTitle
                     id={planId}
-                    className="text-foreground text-lg font-semibold leading-8"
+                    className="text-lg font-semibold leading-8 text-foreground"
                   >
                     {paymentPlanCards[planId].name}
                   </CardTitle>
                 </div>
-                <p className="text-muted-foreground mt-4 text-sm leading-6">
+                <p className="mt-4 text-sm leading-6 text-muted-foreground">
                   {paymentPlanCards[planId].description}
                 </p>
                 <p className="mt-6 flex items-baseline gap-x-1">
-                  <span className="text-foreground text-4xl font-bold tracking-tight">
+                  <span className="text-4xl font-bold tracking-tight text-foreground">
                     {paymentPlanCards[planId].price}
                   </span>
-                  <span className="text-muted-foreground text-sm font-semibold leading-6">
+                  <span className="text-sm font-semibold leading-6 text-muted-foreground">
                     {paymentPlans[planId].effect.kind === "subscription" &&
                       "/month"}
                   </span>
                 </p>
                 <ul
                   role="list"
-                  className="text-muted-foreground mt-8 space-y-3 text-sm leading-6"
+                  className="mt-8 space-y-3 text-sm leading-6 text-muted-foreground"
                 >
                   {paymentPlanCards[planId].features.map((feature) => (
                     <li key={feature} className="flex gap-x-3">
                       <CheckCircle
-                        className="text-primary h-5 w-5 flex-none"
+                        className="h-5 w-5 flex-none text-primary"
                         aria-hidden="true"
                       />
                       {feature}
@@ -233,5 +236,46 @@ export function PricingPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function PricingStructuredData() {
+  const siteUrl =
+    import.meta.env.REACT_APP_BLOG_SITE_URL || "http://127.0.0.1:3000";
+  const canonical = publicSiteUrl("/pricing", siteUrl);
+  const description = "Compare Your SaaS plans and choose the right option.";
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: SITE_NAME,
+    url: canonical,
+    description,
+    offers: Object.values(paymentPlanCards).map((plan) => ({
+      "@type": "Offer",
+      name: plan.name,
+      price: plan.price.replace(/[^0-9.]/g, ""),
+      priceCurrency: "USD",
+      url: canonical,
+      availability: "https://schema.org/InStock",
+    })),
+  };
+
+  return (
+    <>
+      <SeoTitle>{`Pricing — ${SITE_NAME}`}</SeoTitle>
+      <meta name="description" content={description} />
+      <link rel="canonical" href={canonical} />
+      <meta property="og:type" content="website" />
+      <meta property="og:title" content={`Pricing — ${SITE_NAME}`} />
+      <meta property="og:description" content={description} />
+      <meta property="og:url" content={canonical} />
+      <meta name="twitter:card" content="summary" />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(schema).replace(/</g, "\\u003c"),
+        }}
+      />
+    </>
   );
 }

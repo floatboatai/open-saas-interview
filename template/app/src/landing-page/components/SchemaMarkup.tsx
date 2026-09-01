@@ -1,18 +1,21 @@
-// JSON-LD structured data for SEO. Helps search engines and LLMs understand
-// your app so it can appear in rich results and AI answers. Customize the
-// placeholders below to match your product. See https://schema.org for types.
+import { SeoTitle } from "../../blog/SeoTitle";
+import { publicSiteUrl, SITE_DESCRIPTION, SITE_NAME } from "../../blog/site";
+
+const siteUrl =
+  import.meta.env.REACT_APP_BLOG_SITE_URL || "http://127.0.0.1:3000";
+
 const schema = {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "SoftwareApplication",
-      "@id": "https://your-saas-app.com/#software",
-      name: "Your Open SaaS App",
-      description: "Your apps main description and features.",
-      url: "https://your-saas-app.com",
+      "@id": `${siteUrl}/#software`,
+      name: SITE_NAME,
+      description: SITE_DESCRIPTION,
+      url: publicSiteUrl("/", siteUrl),
       applicationCategory: "BusinessApplication",
       operatingSystem: "Cross-platform",
-      image: "https://your-saas-app.com/public-banner.webp",
+      image: publicSiteUrl("/public-banner.webp", siteUrl),
       offers: {
         "@type": "Offer",
         price: "0",
@@ -21,14 +24,33 @@ const schema = {
     },
     {
       "@type": "WebSite",
-      "@id": "https://your-saas-app.com/#website",
-      url: "https://your-saas-app.com",
-      name: "Your Open SaaS App",
-      description: "Your apps main description and features.",
+      "@id": `${siteUrl}/#website`,
+      url: publicSiteUrl("/", siteUrl),
+      name: SITE_NAME,
+      description: SITE_DESCRIPTION,
     },
   ],
 };
 
 export function SchemaMarkup() {
-  return <script type="application/ld+json">{JSON.stringify(schema)}</script>;
+  const canonical = publicSiteUrl("/", siteUrl);
+  const image = publicSiteUrl("/public-banner.webp", siteUrl);
+  return (
+    <>
+      <SeoTitle>{SITE_NAME}</SeoTitle>
+      <meta name="description" content={SITE_DESCRIPTION} />
+      <link rel="canonical" href={canonical} />
+      <meta property="og:type" content="website" />
+      <meta property="og:title" content={SITE_NAME} />
+      <meta property="og:site_name" content={SITE_NAME} />
+      <meta property="og:url" content={canonical} />
+      <meta property="og:description" content={SITE_DESCRIPTION} />
+      <meta property="og:image" content={image} />
+      <meta name="twitter:card" content="summary_large_image" />
+      <meta name="twitter:title" content={SITE_NAME} />
+      <meta name="twitter:description" content={SITE_DESCRIPTION} />
+      <meta name="twitter:image" content={image} />
+      <script type="application/ld+json">{JSON.stringify(schema)}</script>
+    </>
+  );
 }

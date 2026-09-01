@@ -14,6 +14,7 @@ model User {
   email                     String?         @unique
   username                  String?         @unique
   isAdmin                   Boolean         @default(false)
+  blogRole                  BlogRole        @default(VIEWER)
 
   paymentProcessorUserId    String?         @unique
   lemonSqueezyCustomerPortalUrl String?     // You can delete this if you're not using Lemon Squeezy as your payments processor.
@@ -26,6 +27,54 @@ model User {
   contactFormMessages       ContactFormMessage[]
   tasks                     Task[]
   files                     File[]
+  blogPosts                 BlogPost[]
+}
+
+enum BlogRole {
+  VIEWER
+  AUTHOR
+  EDITOR
+}
+
+enum BlogPostStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+model BlogPost {
+  id                        String          @id @default(uuid())
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  title                     String
+  slug                      String          @unique
+  excerpt                   String
+  contentHtml               String          @db.Text
+  canonicalUrl              String
+  coverImageUrl             String?
+  coverImageAlt             String?
+  status                    BlogPostStatus  @default(DRAFT)
+  publishedAt               DateTime?
+  seoScore                  Int             @default(0)
+  seoReport                 Json
+  version                   Int             @default(1)
+
+  author                    User            @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId                  String
+  sitemapEntry              BlogSitemapEntry?
+
+  @@index([status, updatedAt])
+  @@index([authorId, status, updatedAt])
+}
+
+model BlogSitemapEntry {
+  post                      BlogPost        @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId                    String          @id
+  loc                       String          @unique
+  lastModified              DateTime
+  publishedAt               DateTime
 }
 
 model GptResponse {
