@@ -61,8 +61,8 @@ export const getConfig = () => {
               try {
                 const GA_ANALYTICS_ID = import.meta.env
                   .REACT_APP_GOOGLE_ANALYTICS_ID;
-                if (!GA_ANALYTICS_ID.length) {
-                  throw new Error("Google Analytics ID is missing");
+                if (!GA_ANALYTICS_ID?.length) {
+                  return;
                 }
                 window.dataLayer = window.dataLayer || [];
                 // Google's gtag.js initialization snippet relies on pushing the
